@@ -1,0 +1,8 @@
+# The Lion King Activity Center - recipe for tools/install/install
+# The game runs from E:\LKAC.EXE. Setup only creates a save folder and records it in LKAC.INI.
+dir LIONKING
+need LKAC.EXE
+write C:/WINDOWS/LKAC.INI
+[Names]
+Directory={dir}
+end

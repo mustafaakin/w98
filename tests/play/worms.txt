@@ -1,0 +1,10 @@
+# Single player -> quick game against the CPU (intro skipped by args=-nointro).
+waitfor file mainmenu/1up.bmp timeout=60
+wait 3
+repeat click 212 227 until file 1upmenu/ every=4 timeout=30
+wait 2
+click 190 130
+waitfor file streams/ingame timeout=90
+wait 7
+key right 400; key f1; wait 0.5
+fps; wait 4; fps; shot worms

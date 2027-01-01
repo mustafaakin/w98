@@ -1,0 +1,13 @@
+# timeout=120
+# Skip the intro, accept the default name and start a race.
+wait 3
+repeat key esc 150 until file title.qfs every=2 timeout=30
+wait 2
+repeat key enter 150 until file central.qfs every=2 timeout=30
+wait 2.5
+key down 100; wait 0.5; key down 100; wait 0.5; key down 100; wait 0.5
+repeat key enter 150 until file etrackfm every=3 timeout=30
+wait 14
+down up; wait 1; key a 200
+fps; wait 4; fps; shot dos-nfsse
+up up

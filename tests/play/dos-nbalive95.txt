@@ -1,0 +1,16 @@
+# timeout=180
+# Skip the intro, start an exhibition game with keyboard control.
+wait 4
+repeat key esc 150 until file stereo.bnk every=2 timeout=60
+wait 3
+repeat key f1 150 until file exhibiti.fsh every=2 timeout=30
+wait 3
+repeat key f1 150 until file csetback.fsh every=2 timeout=30
+wait 2.5
+# Try each controller row until the green keyboard sits on the home side.
+repeat left,right,up until color 156 342 40 40 2f8029 40 every=3 timeout=40
+wait 1
+repeat key f1 150 until file crowd.crd every=3 timeout=80
+wait 8
+key enter 300; wait 1; key rshift 150; wait 0.5; key left 800
+fps; wait 4; fps; shot dos-nbalive95

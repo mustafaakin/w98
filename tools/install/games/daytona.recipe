@@ -1,0 +1,6 @@
+# Daytona USA Deluxe - recipe for tools/install/install
+dir DAYTONA
+exe DAYTONA USA Deluxe.exe
+need game/DAYTONA USA Deluxe.exe
+copy game
+copy? DOC/English

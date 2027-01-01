@@ -1,0 +1,13 @@
+# Skip the intro movie and title screen, go down to RACE and drive.
+waitfor file titleav.dct timeout=60
+wait 1.5
+repeat key esc 200 until file title.qfs every=1.5 timeout=40
+wait 1.5
+repeat key esc 200 until file main.qfs every=1.5 timeout=40
+wait 2.5
+key down; wait 0.8; key down; wait 0.8; key down; wait 0.8; key down; wait 0.8
+key enter
+waitfor file .trk timeout=90
+waitfor idle 2 timeout=60 soft
+wait 10
+down up; fps; wait 6; fps; shot nfs2; up up

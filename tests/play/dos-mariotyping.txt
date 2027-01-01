@@ -1,0 +1,13 @@
+# Create a student and start the first lesson.
+waitfor file greet.crx timeout=40
+wait 2
+repeat key enter 150 until file welcome.voc every=2 timeout=30
+wait 3
+repeat key w 150 until file prefs.crx every=2 timeout=20
+wait 2; type bob; wait 0.5; key enter 150; wait 2
+key enter 150; wait 3; key esc 150; wait 1
+repeat key n 150 until file hletters.lee every=2 timeout=30
+waitfor file ready.voc timeout=20
+wait 6
+type asdfghjkl; wait 1; type lkjhgfdsa; wait 0.5
+fps; wait 4; fps; shot dos-mariotyping

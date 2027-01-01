@@ -1,0 +1,6 @@
+# Open the menu, start a new game on the default skill, walk and fire.
+waitfor output Init_status_bar timeout=40
+wait 3
+key esc; wait 0.6; key enter; wait 0.6; key enter; wait 0.6; key enter; wait 2.5
+key up 1200; key left 300; key ctrl; wait 0.5
+fps; wait 4; fps; shot dos-doomsw

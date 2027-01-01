@@ -1,0 +1,7 @@
+# Pass the startup screen, start Episode 1 on the default skill, walk forward and fire.
+waitfor file config.wl6 timeout=30
+wait 3
+repeat key enter 150 until color 20 175 60 15 0000a6 40 every=2.5 timeout=60
+wait 5
+key up 500; key ctrl; wait 0.6; key ctrl; wait 0.6
+fps; wait 4; fps; shot dos-wolf3d

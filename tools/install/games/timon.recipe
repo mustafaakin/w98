@@ -1,0 +1,21 @@
+# Timon & Pumbaa's Jungle Games - recipe for tools/install/install
+# Full install, as listed in the script embedded in SETUP.EXE.
+dir TIMON
+exe jungle.exe
+need JUNGLE/JUNGLE.EXE
+copy JUNGLE/*.BIN
+copy JUNGLE/*.DLL
+copy JUNGLE/JUNGLE.EXE
+copy? JUNGLE.TXT
+copy? JUNGLE/HYENA.TTF | C:/WINDOWS/FONTS/
+write C:/WINDOWS/7thlevel.ini
+[Jungle Games Setup]
+Group=Disney Interactive
+Dir={dir}\
+Name=jungle.exe
+CmdLine={dir}\jungle.bin
+Path={dir}\
+
+[Audio]
+MIDIVolume=9000
+end

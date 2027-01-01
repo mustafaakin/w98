@@ -1,0 +1,684 @@
+#!/usr/bin/env python3
+"""Turn a disc image into a tested .w98 package in one step.
+
+  tools/w98make <image-or-folder> [-o out.w98] [--id ID]
+  tools/w98make --detect <image-or-folder>
+  tools/w98make <dos-folder> --run GAME.EXE [--disc IMAGE] [--id ID] [--set cycles=8000]
+
+The input can be a disc image (.iso .cue .mds .bin .img), a folder holding one, a folder with the
+contents of a disc, an already installed game folder, or a supported installer .exe.
+w98make identifies the game, installs it (tools/install), packs it (tools/pack) and boots the
+result headless. Logs and the test screenshot go to build/w98make/<id>/.
+
+Exit codes: 0 ok, 1 failed, 2 bad usage, 3 unknown or ambiguous disc, 4 known game that cannot be
+installed automatically, 5 smoke test failed (the package is kept).
+"""
+import argparse, glob, importlib.machinery, importlib.util, json, os, re, shlex, shutil, struct, subprocess, sys, tempfile
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.realpath(__file__))
+ROOT = os.path.dirname(HERE)
+
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(mod)
+    return mod
+
+
+inst = load('w98install', os.path.join(HERE, 'install', 'install'))
+pack = load('w98pack', os.path.join(HERE, 'pack'))
+
+IMAGES = ('.cue', '.mds', '.iso', '.bin', '.img')
+# Known discs without an install recipe: id -> (label, marker file)
+MANUAL = {'motoracer': ('MOTO_RACER', 'disk1/data.z')}
+PROTECTION = [('SafeDisc', r'(^|/)(00000001\.tmp|clcd32\.dll|clokspl\.exe|secdrv\.sys|dplayerx\.dll)$|\.icd$'),
+              ('SecuROM', r'(^|/)(cms16\.dll|cms_95\.dll|cms_nt\.dll)$'),
+              ('LaserLock', r'^laserlok/'), ('StarForce', r'(^|/)protect\.(exe|dll)$')]
+
+
+class Stop(Exception):
+    def __init__(self, code, msg):
+        super().__init__(msg)
+        self.code = code
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+def kv(path):
+    return pack.KV(pack.read_kv(path)) if os.path.isfile(path) else pack.KV()
+
+
+def guide(gid):
+    p = f'docs/install/{gid}.md'
+    return p if os.path.exists(os.path.join(ROOT, p)) else 'docs/install/README.md'
+
+
+# ---------------------------------------------------------------- input
+def open_source(path):
+    if os.path.isdir(path):
+        t = inst.Tree(path)
+        t.files = {k: v for k, v in t.files.items() if not os.path.basename(k).startswith('.')}
+        t.dirs = {k: v for k, v in t.dirs.items() if not os.path.basename(k).startswith('.')}
+        if path.startswith('/Volumes/') and path.count('/') == 2:
+            t.label = os.path.basename(path)
+        t.folder = True
+        return t
+    try:
+        d = inst.disc.Disc(path)
+    except (OSError, ValueError, struct.error, IndexError) as e:
+        raise Stop(1, f'cannot read {path}: {e}\nSupported: .iso, .cue/.bin, .mds/.mdf, raw .bin/.img, or a folder.')
+    d.folder = False
+    return d
+
+
+def head(src, k, n):
+    if src.folder:
+        with open(src.files[k][1], 'rb') as f:
+            return f.read(n)
+    return src.get(k, n)
+
+
+def images_in(folder):
+    found = []
+    for dp, dn, fn in os.walk(folder):
+        if dp[len(folder):].count(os.sep) >= 2:
+            dn[:] = []
+        dn[:] = [d for d in dn if not d.startswith('.')]
+        names = [f for f in fn if f.lower().endswith(IMAGES) and not f.startswith('.')]
+        desc = [f for f in names if f.lower().endswith(('.cue', '.mds'))]
+        for f in desc or names:
+            found.append(os.path.join(dp, f))
+    return sorted(found)
+
+
+# ---------------------------------------------------------------- detection
+def recipe_needs(cmds):
+    """Disc paths a recipe cannot do without, and the InstallShield groups it expects."""
+    need, groups = [], []
+    for c, a in cmds:
+        if c == 'need' or (c == 'copy' and a):
+            p = a[0]
+        elif c == 'unpack' and len(a) > 1 and a[1]:
+            p = a[1]
+            if a[0] == 'is':
+                groups += [(p.lower(), g) for g in a[2:]]
+        else:
+            continue
+        p = p.replace('\\', '/').strip('/')
+        if p and not p.startswith('@') and p.lower() not in [n.lower() for n in need]:
+            need.append(p)
+    return need, groups
+
+
+def has(src, p):
+    k = p.lower()
+    if '*' in k or '?' in k:
+        r = inst.glob_re(k)
+        return any(r.match(f) for f in src.files)
+    return k in src.files or k in src.dirs
+
+
+def cab_has(src, cab, group):
+    hdr = re.sub(r'\.cab$', '.hdr', cab)
+    k = hdr if hdr in src.files else cab
+    if k not in src.files:
+        return False
+    return group.encode('latin-1', 'replace') in head(src, k, 8 << 20)
+
+
+def catalog():
+    out = {}
+    for f in sorted(glob.glob(os.path.join(inst.RECIPES, '*.recipe'))):
+        gid = os.path.basename(f)[:-7]
+        try:
+            cmds = inst.parse(f)
+        except (OSError, IndexError):
+            continue
+        need, groups = recipe_needs(cmds)
+        r = kv(os.path.join(pack.RECIPES, gid + '.ini'))
+        out[gid] = {'id': gid, 'need': need, 'groups': groups, 'labels': r.all('disclabel'), 'auto': True, 'cmds': cmds}
+    for gid, (label, marker) in MANUAL.items():
+        out.setdefault(gid, {'id': gid, 'need': [marker], 'groups': [], 'labels': [label], 'auto': False})
+    for e in out.values():
+        e['title'] = kv(os.path.join(pack.GAMES, e['id'] + '.ini')).get('title', e['id'])
+    return out
+
+
+GENERIC = re.compile(r'(^|/)(data\d*\.(cab|hdr|z)|\*[^/]*)$')
+
+
+def match(src, e):
+    label = src.label.lower()
+    e['label_ok'] = bool(label) and label in [l.lower() for l in e['labels']]
+    e['missing'] = [p for p in e['need'] if not has(src, p)]
+    e['missing'] += [f'{c} (group "{g}")' for c, g in e['groups'] if not cab_has(src, c, g)]
+    # Generic names such as data1.cab or *.dll say little about which game this is.
+    total = len(e['need']) + len(e['groups'])
+    e['score'] = (total - len(e['missing'])) / total if total else 0
+    e['near'] = bool(e['need']) and has(src, e['need'][0]) and not GENERIC.search(e['need'][0].lower()) and e['score'] >= 0.5
+    return e
+
+
+def detect_exe(path):
+    with open(path, 'rb') as f:
+        b = f.read(64 << 20)
+    if b'Inno Setup Setup Data (3.' in b:
+        tmp = tempfile.mkdtemp(prefix='w98make-')
+        try:
+            e = catalog().get('chicken')
+            names = next((a[2:] for c, a in e['cmds'] if c == 'unpack'), []) if e else []
+            inst.formats.inno3(b, tmp, names)
+            exe = open(os.path.join(tmp, 'ChickenInvaders.exe'), 'rb').read().replace(b'\0', b'')
+            if re.search(rb'chicken ?invaders', exe, re.I):
+                return 'chicken'
+        except Exception:
+            pass
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    return None
+
+
+def detect_installed(src):
+    """A folder that already holds an installed game."""
+    hits = []
+    for f in sorted(glob.glob(os.path.join(pack.RECIPES, '*.ini'))):
+        r = kv(f)
+        req = [x.replace('\\', '/') for x in r.all('require')]
+        if len(req) >= 2 and all(has(src, x) for x in req):
+            hits.append(os.path.basename(f)[:-4])
+    return hits
+
+
+# ---------------------------------------------------------------- DOS games
+def dos_sigs():
+    """-> [(id, 'files'|'disc', [(path, size or None)])] from recipes/dos.sig, or from dosrun= for newer entries."""
+    games, out, seen = pack.dos_games(), [], set()
+    f = os.path.join(pack.RECIPES, 'dos.sig')
+    for l in open(f, encoding='utf-8') if os.path.exists(f) else []:
+        c = l.rstrip('\r\n').split('\t')
+        if l.startswith('#') or len(c) < 3 or c[0] not in games:
+            continue
+        need = []
+        for x in c[2].split('|'):
+            m = re.fullmatch(r'(.+)@(\d+)', x)
+            need.append((m[1].lower(), int(m[2])) if m else (x.lower(), None))
+        out.append((c[0], c[1], need))
+        seen.add(c[0])
+    for gid, g in games.items():
+        if gid in seen:
+            continue
+        src = pack.dos_local(g.get('dosroot'))
+        need = []
+        for p, d in pack.dos_programs(g.get('dosrun')):
+            hit = pack.dos_find(src, p) if src and d == 'C' else None
+            if hit:
+                need.append((os.path.relpath(hit, src).replace(os.sep, '/').lower(), os.path.getsize(hit)))
+        if need:
+            out.append((gid, 'files', need))
+    return out
+
+
+def dos_match(src, need, depth):
+    """Folder prefix inside src under which every signature file exists, or None."""
+    first = need[0][0]
+    for k in sorted(src.files, key=lambda k: (k.count('/'), k)):
+        if k != first and not k.endswith('/' + first):
+            continue
+        pre = k[:len(k) - len(first)]
+        if pre.count('/') > depth:
+            continue
+        if all(pre + p in src.files and (n is None or src.files[pre + p][2] == n) for p, n in need):
+            return pre
+    return None
+
+
+def detect_dos(path, src):
+    hits = []
+    for gid, kind, need in dos_sigs():
+        if (kind == 'files') != src.folder:
+            continue
+        pre = dos_match(src, need, 2 if src.folder else 0)
+        if pre is not None:
+            hits.append((gid, pre))
+    if len(hits) > 1:
+        raise Stop(3, 'This matches several DOS games: ' + ', '.join(h[0] for h in hits) + '.\nPick one with --id ID.')
+    if not hits:
+        return None
+    gid, pre = hits[0]
+    if not src.folder:
+        return {'kind': 'dos-disc', 'id': gid, 'path': path, 'src': src, 'entry': None}
+    root = src.dirs[pre.rstrip('/')] if pre else ''
+    return {'kind': 'dos', 'id': gid, 'path': os.path.join(path, root) if root else path, 'top': path, 'src': src, 'entry': None}
+
+
+def looks_dos(src):
+    exes = sorted((k for k in src.files if k.endswith(('.exe', '.com')) and k.count('/') <= 2), key=lambda k: -src.files[k][2])[:8]
+    kinds = [exe_kind(head(src, k, 4096)) if k.endswith('.exe') else 'DOS program' for k in exes]
+    return 'DOS program' in kinds and not any('Windows program' in k for k in kinds)
+
+
+def make_dos(a, d):
+    gid, g = d['id'], kv(os.path.join(pack.GAMES, d['id'] + '.ini'))
+    known = g.get('dos') == '1'
+    title = (g.get('title', gid) if known else a.title or gid)
+    disc = os.path.abspath(os.path.expanduser(a.disc)) if a.disc else None
+    if d['kind'] == 'dos-disc':
+        if a.detect:
+            if a.json:
+                say(json.dumps({'id': gid, 'title': title, 'input': d['path'], 'kind': 'disc', 'label': d['src'].label,
+                                'expected_label': '', 'installable': False, 'status': g.get('status'), 'guide': 'docs/PACKAGES.md'}, indent=1))
+            else:
+                say(f'{gid}: {title}\n  input:  disc {d["path"]}\n  status: {g.get("status", "unknown")}\n  needs an installed copy')
+            return 4
+        raise Stop(4, f'This is the disc of {title}, a DOS game. Install it once (in DOSBox or on a DOS PC), then run:\n'
+                      f'  tools/w98make <installed folder> --id {gid} --disc {shlex.quote(d["path"])}')
+    if a.detect:
+        if a.json:
+            say(json.dumps({'id': gid, 'title': title, 'input': d['path'], 'kind': 'dos', 'label': '', 'expected_label': '',
+                            'installable': True, 'status': g.get('status'), 'guide': 'docs/PACKAGES.md'}, indent=1))
+        else:
+            say(f'{gid}: {title}\n  input:  DOS folder {d["path"]}\n  status: {g.get("status", "unknown")}')
+        return 0
+    say(f'{title} ({gid})')
+    if known and g.get('doscd') and not disc:
+        imgs = images_in(d.get('top', d['path']))
+        if len(imgs) == 1:
+            disc = imgs[0]
+    binary = None if a.no_test else find_bin()
+    out = os.path.abspath(os.path.expanduser(a.o or os.path.join(pack.OUTDIR, gid + '.w98')))
+    if not out.lower().endswith('.w98'):
+        out += '.w98'
+    cmd = [sys.executable, '-B', os.path.join(HERE, 'pack'), gid, '--dos', '--from', d['path'], '-o', out]
+    for r in a.run:
+        cmd += ['--run', r]
+    for s in a.set:
+        cmd += ['--set', s]
+    if a.title:
+        cmd += ['--title', a.title]
+    if disc:
+        cmd += ['--disc', disc]
+    for x in a.deps:
+        cmd += ['--deps', x]
+    if a.allow_missing:
+        cmd.append('--allow-missing')
+    say('Packing ...')
+    run(cmd, 'packing')
+    if binary:
+        why, log, shot = smoke(binary, out, gid, os.path.join(ROOT, 'build/w98make', gid), a.full_test)
+        if why:
+            raise Stop(5, f'smoke test failed: {why}\nThe package was kept: {out}\nLog: {log}\n'
+                          'See "DOS games" and "Debugging" in AGENTS.md.')
+        say(f'Smoke test passed. Screenshot: {shot}')
+    say(f'\nReady: {out}\nPlay:  build/w98 {shlex.quote(out)}')
+    return 0
+
+
+def detect(path):
+    """-> dict(kind, id, path, src, entry) or raises Stop."""
+    if os.path.isfile(path) and path.lower().endswith('.exe'):
+        gid = detect_exe(path)
+        if not gid:
+            raise Stop(3, f'{os.path.basename(path)} is not a known installer.\n{exe_kind(open(path, "rb").read(16 << 20))}\n'
+                          'See "Bringing up an unknown game" in AGENTS.md.')
+        e = catalog()[gid]
+        e.update(label_ok=True, missing=[], score=1)
+        return {'kind': 'installer', 'id': gid, 'path': path, 'src': None, 'entry': e}
+    src = open_source(path)
+    res = [match(src, e) for e in catalog().values() if e['need']]
+    full = [e for e in res if not e['missing']]
+    exact = [e for e in full if e['label_ok']]
+    pick = exact or full
+    if len(pick) == 1:
+        return {'kind': 'folder' if src.folder else 'disc', 'id': pick[0]['id'], 'path': path, 'src': src, 'entry': pick[0]}
+    if len(pick) > 1:
+        raise Stop(3, 'This disc matches several games: ' + ', '.join(e['id'] for e in pick) + '.\nPick one with --id ID.')
+    d = detect_dos(path, src)
+    if d:
+        return d
+    if src.folder:
+        imgs = images_in(path)
+        if len(imgs) == 1:
+            return detect(imgs[0])
+        if imgs:
+            raise Stop(3, f'{path} holds several disc images. Pass one of them:\n' + '\n'.join('  ' + i for i in imgs[:20]))
+        hits = detect_installed(src)
+        if len(hits) == 1:
+            return {'kind': 'installed', 'id': hits[0], 'path': path, 'src': src, 'entry': None}
+    near = [e for e in res if e['label_ok']] or sorted([e for e in res if e['near']],
+                                                       key=lambda e: -e['score'])[:1]
+    if near:
+        e = near[0]
+        raise Stop(3, f'This looks like {e["title"]} ({e["id"]}), but these files the recipe needs are missing:\n'
+                   + ''.join(f'  {m}\n' for m in e['missing'][:10])
+                   + f'It is probably a different edition. Adapt tools/install/games/{e["id"]}.recipe as described in '
+                     f'"Adapting a recipe" in AGENTS.md, then rerun with --id {e["id"]} --recipe FILE.\nGuide: {guide(e["id"])}')
+    raise Stop(3, unknown(path, src))
+
+
+# ---------------------------------------------------------------- describing unknown discs
+def exe_kind(b):
+    if b[:2] != b'MZ' or len(b) < 0x40:
+        return 'not a Windows executable'
+    o = struct.unpack_from('<I', b, 0x3c)[0]
+    sig = b[o:o + 4]
+    if b'Inno Setup' in b:
+        return 'Inno Setup installer (innoextract)'
+    if b'Nullsoft' in b:
+        return 'NSIS installer (7zz x)'
+    if b'MSCF\0\0\0\0' in b:
+        return 'self-extracting cabinet (cabextract)'
+    if b'PK\x03\x04' in b[-200000:] or b'PK\x05\x06' in b[-70000:]:
+        return 'self-extracting zip (unzip)'
+    if re.search(rb'Wise Installation|WiseMain', b[:200000]):
+        return 'Wise installer'
+    if sig == b'PE\0\0':
+        return '32-bit Windows program'
+    if sig[:2] == b'NE':
+        return '16-bit Windows program'
+    return 'DOS program'
+
+
+def protection(src):
+    for name, pat in PROTECTION:
+        hit = next((src.files[k][0] for k in sorted(src.files) if re.search(pat, k)), None)
+        if hit:
+            return f'{name} (found {hit})'
+    return ''
+
+
+def survey(src):
+    keys = sorted(src.files)
+    out = []
+    top = sorted({src.files[k][0].split('/')[0] + ('/' if '/' in k else '') for k in keys}, key=str.lower)
+    out.append('Contents: ' + ' '.join(top[:40]) + (' ...' if len(top) > 40 else ''))
+    if 'autorun.inf' in src.files:
+        m = re.search(rb'(?im)^\s*(?:open|shellexecute)\s*=\s*(.+?)\s*$', head(src, 'autorun.inf', 4096))
+        if m:
+            out.append('Autorun: ' + m[1].decode('latin-1'))
+    kinds = []
+    shallow = [k for k in keys if k.count('/') <= 2 and not re.search(r'directx|redist|dx\d|acro|demo|earthlink|extras|goodies', k)]
+    for k in shallow:
+        ext = os.path.splitext(k)[1]
+        if ext not in ('.cab', '.hdr', '.z', '.msi', '.mst', '.stf', '.1') and not k.endswith('.ex_'):
+            continue
+        h = head(src, k, 8)
+        kind = ('InstallShield 5+ cabinet (unshield)' if h[:4] == b'ISc(' and not os.path.basename(k).startswith('_') else
+                'Microsoft cabinet (cabextract)' if h[:4] == b'MSCF' else
+                'InstallShield 3 archive (tools/install/is3.py)' if h[:4] == b'\x13]e\x8c' and not os.path.basename(k).startswith('_') else
+                'Windows Installer package (msiextract)' if ext == '.msi' else
+                'Microsoft Setup (plain or compressed files)' if ext in ('.mst', '.stf') else '')
+        if kind and not any(kind in x for x in kinds):
+            kinds.append(f'{kind}: {src.files[k][0]}')
+    exes = sorted((k for k in shallow if k.endswith(('.exe', '.com', '.bat'))), key=lambda k: (k.count('/'), -src.files[k][2]))
+    lines = []
+    for k in exes[:12]:
+        kind = exe_kind(head(src, k, 4 << 20)) if k.endswith('.exe') else 'DOS program'
+        lines.append(f'  {src.files[k][0]}  ({src.files[k][2] // 1024} KB, {kind})')
+    out += ['Installer: ' + x for x in kinds] or ['Installer: no known archive format; the files may be plain copies']
+    if lines:
+        out += ['Programs:'] + lines
+    p = protection(src)
+    if p:
+        out.append(f'Copy protection: {p}. Do not bypass it.')
+    return '\n'.join(out)
+
+
+def unknown(path, src):
+    what = f'folder {path}' if src.folder else f'disc "{src.label}"'
+    if looks_dos(src):
+        how = (f'  tools/w98make {shlex.quote(path)} --run GAME.EXE [--disc IMAGE] [--set cycles=8000]\n' if src.folder else
+               f'  Install it in DOSBox or on a DOS PC, then: tools/w98make <installed folder> --run GAME.EXE --disc {shlex.quote(path)}\n')
+        return (f'Unknown DOS game: {what} ({len(src.files)} files).\n\n{survey(src)}\n\nNext steps:\n{how}'
+                '  AGENTS.md, "DOS games"   more on packaging DOS games')
+    return (f'Unknown game: {what} ({len(src.files)} files) matches no recipe.\n\n{survey(src)}\n\n'
+            'Next steps:\n'
+            '  tools/install/install --list        games with an install recipe\n'
+            '  tools/w98make ... --id ID           force one of them\n'
+            '  AGENTS.md, "Bringing up an unknown game"   how to add support for it')
+
+
+# ---------------------------------------------------------------- build
+def run(cmd, what, hint=''):
+    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+    for l in r.stdout.splitlines():
+        say('  ' + l)
+    if r.returncode:
+        raise Stop(1, f'{what} failed.' + (f'\n{hint}' if hint else ''))
+    return r.stdout
+
+
+def find_bin():
+    cands = [os.environ.get('W98_BIN')]
+    if os.environ.get('W98_DEV'):
+        cands.append(os.path.join(ROOT, 'build/dev', os.environ['W98_DEV'], 'w98'))
+    cands.append(os.path.join(ROOT, 'build/w98'))
+    for c in cands:
+        if c and os.access(c, os.X_OK):
+            return c
+    raise Stop(1, 'w98 is not built. Run `make -j8` first, or pass --no-test.')
+
+
+def make_iso(folder, label, out):
+    if not shutil.which('hdiutil'):
+        raise Stop(1, 'This game needs a disc image and hdiutil is unavailable. Pass an .iso instead of a folder.')
+    say(f'Building a disc image labelled "{label}" from the folder ...')
+    run(['hdiutil', 'makehybrid', '-quiet', '-iso', '-joliet', '-default-volume-name', label or 'CDROM', '-o', out, folder],
+        'building the disc image')
+    return out
+
+
+def smoke(binary, pkg, gid, logdir, full):
+    shutil.rmtree(logdir, ignore_errors=True)
+    os.makedirs(logdir)
+    play = os.path.join(ROOT, 'tests/play', gid + '.txt')
+    check = os.path.join(ROOT, 'tests/play/check.py')
+    if full and os.path.exists(play) and os.path.exists(check):
+        script = ''.join(l for l in open(play) if not l.startswith('#')) + '\nquit\n'
+        limit = int(subprocess.run([sys.executable, '-B', check, 'timeout', gid], capture_output=True, text=True).stdout or 240)
+    else:
+        full = False
+        script = f'waitfor visible timeout=40; wait 4; fps; wait 3; fps; shot {gid}; quit'
+        limit = 75
+    sf = os.path.join(logdir, gid + '.txt')
+    open(sf, 'w').write(script)
+    log = os.path.join(logdir, gid + '.log')
+    saves = tempfile.mkdtemp(prefix='w98make-saves-')
+    env = dict(os.environ, W98_MUTE='1', W98_ROOT=ROOT)
+    say('Playing the test script ...' if full else 'Booting the package headless ...')
+    try:
+        with open(log, 'w') as f:
+            try:
+                code = subprocess.run([binary, pkg, '--headless', '--meter', '--scale', '1', '--saves', saves, '--shots', logdir,
+                                       '--timeout', str(limit), '--script', '@' + sf], env=env, stdout=f, stderr=f,
+                                      stdin=subprocess.DEVNULL, timeout=limit + 30).returncode
+            except subprocess.TimeoutExpired:
+                code = 'hung'
+    finally:
+        shutil.rmtree(saves, ignore_errors=True)
+    text = open(log, errors='replace').read()
+    shot = os.path.join(logdir, gid + '.png')
+    if full and isinstance(code, int):
+        res = load('w98check', check).judge(logdir, gid, code)
+        return ('' if res[0] == 'ok' else res[-1]), log, shot
+    m = re.search(r'FATAL.*', text)
+    box = re.search(r'MessageBox.*', text)
+    why = (m[0] if m else 'the game hung' if code == 'hung' else
+           'the screen stayed black' if 'timed out' in text else
+           'the game exited early' if not re.search(r'\] shot ', text) else
+           f'exit code {code}' if code else
+           'no screenshot' if not os.path.exists(shot) else '')
+    if why and box:
+        why += f' ({box[0][:160]})'
+    return why, log, shot
+
+
+def main():
+    ap = argparse.ArgumentParser(prog='tools/w98make', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('input', metavar='image-or-folder')
+    ap.add_argument('-o', metavar='OUT.w98', help='output file (default build/packages/<id>.w98)')
+    ap.add_argument('--id', help='skip detection and use this game')
+    ap.add_argument('--detect', action='store_true', help='only identify the game')
+    ap.add_argument('--json', action='store_true', help='with --detect: machine-readable output')
+    ap.add_argument('--recipe', metavar='FILE', help='alternative install recipe (needs --id)')
+    ap.add_argument('--disc', metavar='IMAGE', help='disc image to pack when the input is an installed folder')
+    ap.add_argument('--deps', action='append', default=[], metavar='DIR', help='folder with Windows runtime DLLs or codecs')
+    ap.add_argument('--reg', action='append', default=[], metavar='FILE', help='extra registry entries (.reg or .tsv)')
+    ap.add_argument('--full-test', action='store_true', help='run the whole play test instead of a short boot')
+    ap.add_argument('--no-test', action='store_true', help='skip the smoke test')
+    ap.add_argument('--allow-missing', action='store_true', help='pack even if components are missing')
+    ap.add_argument('--run', action='append', default=[], metavar='CMD', help="DOS command that starts the game (repeat or join with '|')")
+    ap.add_argument('--set', action='append', default=[], metavar='KEY=VALUE', help='DOS setting such as cycles=8000 or memsize=32')
+    ap.add_argument('--title', help='title for a new DOS game')
+    ap.add_argument('--keep', metavar='DIR', help='keep the installed files in this folder')
+    a = ap.parse_args()
+
+    path = os.path.abspath(os.path.expanduser(a.input))
+    if not os.path.exists(path):
+        raise Stop(2, f'no such file or folder: {a.input}')
+    if path.lower().endswith('.w98'):
+        raise Stop(2, f'this is already a package. Play it with: build/w98 {shlex.quote(a.input)}')
+    if a.recipe and not a.id:
+        raise Stop(2, '--recipe needs --id')
+
+    if a.run or (a.id and kv(os.path.join(pack.GAMES, a.id + '.ini')).get('dos') == '1'):
+        if not os.path.isdir(path):
+            if a.id and not a.run:
+                return make_dos(a, {'kind': 'dos-disc', 'id': a.id, 'path': path, 'src': open_source(path)})
+            raise Stop(2, '--run needs the installed game folder as input. Pass the disc with --disc IMAGE.')
+        gid = a.id
+        if not gid:
+            try:
+                d = detect_dos(path, open_source(path))
+            except Stop:
+                d = None
+            gid = d['id'] if d else re.sub(r'[^a-z0-9]+', '-', os.path.basename(path).lower()).strip('-') or 'dosgame'
+            if d:
+                path = d['path']
+        if not re.fullmatch(r'[A-Za-z0-9_-]+', gid):
+            raise Stop(2, 'the id may only hold letters, digits, - and _')
+        if os.path.exists(os.path.join(pack.GAMES, gid + '.ini')) and kv(os.path.join(pack.GAMES, gid + '.ini')).get('dos') != '1':
+            raise Stop(2, f'"{gid}" is a Windows game. Pick another --id.')
+        return make_dos(a, {'kind': 'dos', 'id': gid, 'path': path})
+
+    if a.id:
+        gid = a.id
+        if not re.fullmatch(r'[A-Za-z0-9_-]+', gid) or not os.path.exists(os.path.join(pack.GAMES, gid + '.ini')):
+            raise Stop(2, f'unknown id "{gid}". `tools/install/install --list` shows the supported games.')
+        rp = a.recipe or os.path.join(inst.RECIPES, gid + '.recipe')
+        if a.recipe and not os.path.isfile(rp):
+            raise Stop(2, f'no recipe at {rp}')
+        cmds = inst.parse(rp) if os.path.isfile(rp) else None
+        r = kv(os.path.join(pack.RECIPES, gid + '.ini'))
+        if os.path.isfile(path) and path.lower().endswith('.exe'):
+            d = {'kind': 'installer', 'id': gid, 'path': path, 'src': None, 'entry': None}
+        else:
+            src = open_source(path)
+            need, groups = recipe_needs(cmds) if cmds else ([], [])
+            e = match(src, {'id': gid, 'need': need, 'groups': groups, 'labels': r.all('disclabel'), 'auto': bool(cmds)})
+            kind = 'folder' if src.folder else 'disc'
+            if src.folder and (not cmds or e['missing']):
+                imgs = images_in(path)
+                if len(imgs) == 1:
+                    path = imgs[0]; src = open_source(path); kind = 'disc'
+                    e = match(src, e)
+                else:
+                    kind = 'installed'
+            d = {'kind': kind, 'id': gid, 'path': path, 'src': src, 'entry': e}
+    else:
+        d = detect(path)
+    if d['kind'].startswith('dos'):
+        return make_dos(a, d)
+    gid, kind, src, e = d['id'], d['kind'], d['src'], d['entry']
+    g = kv(os.path.join(pack.GAMES, gid + '.ini'))
+    r = kv(os.path.join(pack.RECIPES, gid + '.ini'))
+    title = g.get('title', gid)
+    auto = kind == 'installed' or bool(a.recipe) or os.path.isfile(os.path.join(inst.RECIPES, gid + '.recipe'))
+    label = src.label if src else ''
+    expected = r.get('disclabel')
+
+    if a.detect:
+        info = {'id': gid, 'title': title, 'input': d['path'], 'kind': kind, 'label': label, 'expected_label': expected,
+                'installable': auto, 'status': g.get('status'), 'guide': guide(gid)}
+        if a.json:
+            say(json.dumps(info, indent=1))
+        else:
+            say(f'{gid}: {title}')
+            say(f'  input:  {kind} {d["path"]}')
+            if label:
+                say(f'  label:  {label}' + ('' if not expected or label.lower() == expected.lower() else f' (expected {expected})'))
+            say(f'  status: {g.get("status", "unknown")}')
+            say(f'  guide:  {guide(gid)}')
+            if not auto:
+                say('  cannot be installed automatically')
+        return 0 if auto else 4
+
+    say(f'{title} ({gid})')
+    if not auto:
+        why = pack.NO_RECIPE.get(gid)
+        raise Stop(4, f'{title} is {why} and cannot be packaged. See {guide(gid)}.' if why else
+                   f'{title} has no automatic install. Follow {guide(gid)}, then pass the installed folder with --id {gid} --disc IMAGE.')
+    if e and e.get('missing') and kind != 'installed':
+        raise Stop(3, f'This does not look like {title}. Missing:\n' + ''.join(f'  {m}\n' for m in e['missing'][:10])
+                   + f'See "Adapting a recipe" in AGENTS.md and {guide(gid)}.')
+    if label and expected and label.lower() != expected.lower():
+        say(f'note: the label is "{label}", the recipe was made for "{expected}". Trying anyway.')
+
+    binary = None if a.no_test else find_bin()
+    out = os.path.abspath(os.path.expanduser(a.o or os.path.join(pack.OUTDIR, gid + '.w98')))
+    if not out.lower().endswith('.w98'):
+        out += '.w98'
+    work = tempfile.mkdtemp(prefix='w98make-')
+    try:
+        disc = os.path.abspath(a.disc) if a.disc else None
+        if kind == 'installed':
+            data = d['path']
+            say(f'Using the installed copy in {data}')
+        else:
+            data = os.path.abspath(a.keep) if a.keep else os.path.join(work, 'data')
+            cmd = [sys.executable, '-B', os.path.join(HERE, 'install/install'), gid, d['path'], '-o', data, '--quiet']
+            if a.recipe:
+                cmd += ['--recipe', a.recipe]
+            if a.deps:
+                cmd += ['--runtime', a.deps[0]]
+            say('Installing ...')
+            run(cmd, 'installing', f'See {guide(gid)} and "Adapting a recipe" in AGENTS.md.')
+            if kind == 'disc':
+                disc = d['path']
+            elif kind == 'folder' and not disc and r.get('disc', 'required') == 'required':
+                disc = make_iso(d['path'], label or expected, os.path.join(work, gid + '.iso'))
+        cmd = [sys.executable, '-B', os.path.join(HERE, 'pack'), gid, '--from', data, '-o', out]
+        if disc:
+            cmd += ['--disc', disc]
+        for x in a.deps:
+            cmd += ['--deps', x]
+        for x in a.reg:
+            cmd += ['--reg', x]
+        if a.allow_missing:
+            cmd.append('--allow-missing')
+        say('Packing ...')
+        run(cmd, 'packing', f'See {guide(gid)}.')
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    if binary:
+        why, log, shot = smoke(binary, out, gid, os.path.join(ROOT, 'build/w98make', gid), a.full_test)
+        if why:
+            raise Stop(5, f'smoke test failed: {why}\nThe package was kept: {out}\nLog: {log}\n'
+                          f'See "Debugging" in AGENTS.md and {guide(gid)}.')
+        say(f'Smoke test passed. Screenshot: {shot}')
+    say(f'\nReady: {out}\nPlay:  build/w98 {shlex.quote(out)}')
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except Stop as s:
+        print(f'w98make: {s}', file=sys.stderr)
+        sys.exit(s.code)
+    except KeyboardInterrupt:
+        sys.exit(130)

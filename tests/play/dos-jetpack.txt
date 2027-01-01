@@ -1,0 +1,10 @@
+# Skip the credits, start level 0 and fly right.
+waitfor file jetsound.dat timeout=30
+wait 1.5
+repeat key s 150 until file jetpack2.dat every=1.5 timeout=20
+waitfor color 20 60 40 30 a8e8f1 30 timeout=20
+wait 1.5
+repeat key s 200 until !color 20 60 40 30 a8e8f1 30 every=2 timeout=20
+wait 2.5; key space 200; wait 1.5
+down right; key alt 600; up right; wait 0.5
+fps; wait 4; fps; shot dos-jetpack

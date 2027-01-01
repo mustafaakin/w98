@@ -1,0 +1,16 @@
+# Skip the intro and start a single race at Thruxton.
+waitfor mode 320x240 timeout=60
+wait 2
+repeat esc until file carfont.fon every=3 timeout=40
+waitfor file fe_mus.wav timeout=60
+wait 3
+key enter; wait 2; key enter; wait 2; key enter; wait 2; key enter
+waitfor output player_0 timeout=20
+wait 2
+repeat enter until file loading/ every=2.5 timeout=40
+waitfor file tilesusp.bmp timeout=90
+wait 5
+key down 60; wait 0.8; key enter
+waitfor output smoke_lgp timeout=60
+wait 14
+down up; wait 1; fps; wait 4; fps; shot toca2; up up

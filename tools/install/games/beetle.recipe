@@ -1,0 +1,11 @@
+# Beetle Crazy Cup - recipe for tools/install/install
+dir Beetle
+exe beetle.exe
+need data/install.dat
+unpack beetle | data/install.dat
+copy @beetle |  | !*.script | !*.list | !UninstallBeetle.exe
+reg HKLM\Software\Xpiral\Beetle Crazy Cup | Path | {dir}
+# Display settings as VideoSetup.exe writes them: 640x480, 16 bit.
+hex Config/beetle.cfg | 80020000e001000010000000000000000000000001000000000000000000000000000000000000000000000000000000
+# Marker the game writes once its DirectX 7 check has passed. That check probes DirectMusic.
+hex Config/dx.dat | 0000

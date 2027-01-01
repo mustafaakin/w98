@@ -1,0 +1,117 @@
+name: w98
+options:
+  deploymentTarget: { iOS: "18.0" }
+settings:
+  base:
+    DEVELOPMENT_TEAM: ${W98_TEAM}
+    W98_BUNDLE_ID: ${W98_BUNDLE_ID}
+    CODE_SIGN_STYLE: Automatic
+    CLANG_CXX_LANGUAGE_STANDARD: c++20
+    HEADER_SEARCH_PATHS: $(SRCROOT)/../build/dev/ios-src
+    OTHER_CPLUSPLUSFLAGS: $(inherited) -w
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    SWIFT_VERSION: "5.0"
+    ENABLE_DEBUG_DYLIB: NO
+targets:
+  w98:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - Assets.xcassets
+      - path: ../build/dev/ios-src/games.cpp
+      - path: ../build/ios-rt/res/games
+        type: folder
+        buildPhase: resources
+      - path: layouts
+        type: folder
+        buildPhase: resources
+      - path: ../build/ios-rt/res/models
+        type: folder
+        buildPhase: resources
+      - path: ../build/ios-rt/res/art
+        type: folder
+        buildPhase: resources
+    postBuildScripts:
+      - name: Embed runtime copies
+        basedOnDependencyAnalysis: false
+        script: |
+          set -e
+          FW="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
+          rm -rf "$FW"; mkdir -p "$FW"
+          ID="${EXPANDED_CODE_SIGN_IDENTITY:--}"
+          for f in "$SRCROOT/../build/ios-rt/$PLATFORM_NAME/Frameworks/"*.framework; do
+            cp -R "$f" "$FW/"
+            codesign --force --sign "$ID" --timestamp=none --generate-entitlement-der "$FW/$(basename "$f")" 2>/dev/null
+          done
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(W98_BUNDLE_ID)
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Info.plist
+        CODE_SIGN_ENTITLEMENTS: w98.entitlements
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridge.h
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    dependencies:
+      - sdk: UIKit.framework
+      - sdk: Metal.framework
+      - sdk: QuartzCore.framework
+      - sdk: GameController.framework
+      - sdk: AudioToolbox.framework
+      - sdk: AVFoundation.framework
+      - sdk: CoreMotion.framework
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: w98
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "2"
+        LSApplicationCategoryType: public.app-category.games
+        UILaunchScreen: { UIColorName: Launch }
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: false
+        UIUserInterfaceStyle: Dark
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false }
+        GCSupportsControllerUserInteraction: true
+        GCSupportedGameControllers: [{ ProfileName: ExtendedGamepad }]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.w98.package
+            UTTypeDescription: w98 Game Package
+            UTTypeConformsTo: [public.data, public.content]
+            UTTypeTagSpecification:
+              public.filename-extension: [w98]
+              public.mime-type: [application/x-w98]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: w98 Game Package
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes: [com.w98.package]
+        NSPhotoLibraryAddUsageDescription: w98 saves your in-game screenshots to Photos.
+    entitlements:
+      path: w98.entitlements
+      properties:
+        com.apple.developer.kernel.extended-virtual-addressing: true
+        com.apple.developer.kernel.increased-memory-limit: true
+  w98UITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: w98
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: w98
+        PRODUCT_BUNDLE_IDENTIFIER: $(W98_BUNDLE_ID).uitests
+schemes:
+  w98:
+    build: { targets: { w98: all } }
+    run: { config: Release }
+    test: { config: Release, targets: [w98UITests] }

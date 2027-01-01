@@ -1,0 +1,30 @@
+#!/bin/bash
+# Per-agent dev helper. Set W98_DEV=<name>.
+#   tools/dev build            build into build/dev/$W98_DEV
+#   tools/dev run <game> <secs> [script] [flags]   headless run; log and shots in /tmp/w98dev/$W98_DEV
+#   tools/dev start <game> [flags]                 interactive session (blocks; run in background)
+#   tools/dev c <game> "<cmds>"                    send commands, then screenshot to <game>.png
+#   tools/dev sheet <out.png> <in.png>...
+R=$(cd "$(dirname "$0")/.." && pwd); N=${W98_DEV:-me}; O=/tmp/w98dev/$N; B=$R/build/dev/$N
+mkdir -p $O
+cmd=$1; shift
+common="--headless --lenient --stats --shots $O --scale 1"
+case $cmd in
+build) [ -d $B ] || { mkdir -p $B; (cd $R/build && find . -path ./dev -prune -o -path ./ios -prune -o \( -name '*.o' -o -name '*.d' \) -print | cpio -pdm $B 2>/dev/null); find $B -name '*.d' -exec sed -i '' "s#^build/#$B/#" {} +; }
+       nice -n 10 make -C $R -j8 B=$B > $O/build.log 2>&1 || { grep -A4 -E 'error|Undefined|duplicate' $O/build.log | head -60; exit 1; }; echo built $B/w98 ;;
+run) g=$1; t=$2; s=$3; shift 3 2>/dev/null || shift $#
+     nice -n 15 $B/w98 $g $common --saves $O/saves/$g --timeout $t --script "$s" "$@" > $O/$g.log 2>&1; echo "exit $? log $O/$g.log" ;;
+start) g=$1; shift; rm -f $O/$g.ctl
+     nice -n 15 $B/w98 $g $common --saves $O/saves/$g --timeout 1200 --ctl $O/$g.ctl "$@" > $O/$g.log 2>&1 & echo $! > $O/$g.pid; wait ;;
+c) g=$1; shift; pid=$(cat $O/$g.pid)
+   dead() { echo DEAD; grep -A12 -E 'FATAL|ExitProcess|BREAK' $O/$g.log | head -40; exit 1; }
+   kill -0 $pid 2>/dev/null || dead
+   rm -f $O/$g.png; echo "$*; wait 0.3; shot $g" > $O/$g.ctl
+   for i in $(seq 900); do [ -s $O/$g.png ] && { sleep 0.1; echo $O/$g.png; exit 0; }; kill -0 $pid 2>/dev/null || dead; sleep 0.1; done; echo timeout ;;
+sheet) o=$1; shift; n=$#; args=""; i=0; f=""
+   [ $n = 1 ] && { cp "$1" $o; exit; }
+   for x in "$@"; do args="$args -i $x"; f="$f[$i]scale=480:360,setsar=1[v$i];"; i=$((i+1)); done
+   c=3; [ $n -lt 3 ] && c=$n; l=""; s=""
+   for ((i=0;i<n;i++)); do s="$s[v$i]"; l="$l|$(( (i%c)*480 ))_$(( (i/c)*360 ))"; done
+   ffmpeg -loglevel error -y $args -filter_complex "$f${s}xstack=inputs=$n:layout=${l#|}" -frames:v 1 $o ;;
+esac

@@ -1,0 +1,18 @@
+# Skip the intro movie.
+waitfor file intro.avi timeout=60
+wait 2
+repeat click 320 240 until file greendot.avi every=3 timeout=40
+wait 2
+# Sign in as a new player and pick the easy level.
+type Nala; wait 0.5
+repeat click 560 400 until file diffact.avi every=3 timeout=30
+wait 2
+click 80 80; wait 1
+repeat click 560 400 until file mapwsnd.avi every=3 timeout=30
+wait 2
+# The theater. Most activities only redraw on input, so measure on a film clip.
+repeat click 450 390 until file lobby4.avi every=4 timeout=30
+wait 2
+repeat click 170 45 until file thetrmv6.avi every=4 timeout=40
+wait 3
+fps; wait 4; fps; shot lionking

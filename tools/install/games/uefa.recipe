@@ -1,0 +1,17 @@
+# UEFA Champions League 99/00 - recipe for tools/install/install
+dir UEFACL
+exe Uefa.exe
+need Setup/disk1/data1.cab
+unpack is | Setup/disk1/data1.cab | Program Executable Files
+copy @is/Program_Executable_Files
+mkdir Saves
+mkdir Replays
+reg HKLM\Software\Silicon Dreams Studio Ltd\UEFA Champions League Season 1999-00\GENERAL | SRCDIR | E:\SETUP\DISK1\
+reg HKLM\Software\Silicon Dreams Studio Ltd\UEFA Champions League Season 1999-00\GENERAL | TARGETDIR | {dir}
+reg HKLM\Software\Silicon Dreams Studio Ltd\UEFA Champions League Season 1999-00\GENERAL | SHORTCUTDIR | {dir}\ShortCuts
+reg HKLM\Software\Silicon Dreams Studio Ltd\UEFA Champions League Season 1999-00\GENERAL | SRCDRIVE | E
+reg HKLM\Software\Silicon Dreams Studio Ltd\UEFA Champions League Season 1999-00\GENERAL | LANGUAGE | ENGLISH
+reg HKLM\Software\Silicon Dreams Studio Ltd\UEFA Champions League Season 1999-00\GENERAL | D3DCONFIG | AUTO
+reg HKLM\Software\Silicon Dreams Studio Ltd\UEFA Champions League Season 1999-00\GENERAL | CARD | 
+reg HKLM\Software\Silicon Dreams Studio Ltd\UEFA Champions League Season 1999-00\GENERAL | RUNVERSION | 
+reg HKLM\Software\Silicon Dreams Studio Ltd\UEFA Champions League Season 1999-00\GENERAL | VIDEOCARD | 3dfx Voodoo3

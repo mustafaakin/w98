@@ -1,0 +1,12 @@
+# Skip the logos, pick English, skip the intro and start a one-player game in the village.
+waitfor file copyrite.lbm timeout=40
+wait 2
+repeat key enter 150 until file flags.lbm every=2 timeout=40
+wait 2
+repeat key enter 150 until file title.hmp every=2.5 timeout=60
+wait 3
+repeat key enter 150 until file village.car every=3 timeout=30
+waitfor file obelix1.hmp timeout=30
+wait 1.5
+key right 1500; key b 150; wait 0.4; key v 250; wait 1
+fps; wait 4; fps; shot dos-asterix

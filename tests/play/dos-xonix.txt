@@ -1,0 +1,8 @@
+# Startup keys accept the default skill. Leave the high score table and cut off a corner.
+# In play the game only beeps on rare events, so the reference skips the audio check.
+waitfor file hiscores timeout=40
+wait 5
+key space 200; wait 5
+key left 2500; key down 2500; key left 3000; wait 1
+key right 1500; key down 6000
+fps; wait 4; fps; shot dos-xonix

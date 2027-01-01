@@ -1,0 +1,10 @@
+# Skip the intro, pick the first road and accelerate.
+waitfor file intro.snd timeout=30
+wait 1.5
+repeat key enter 150 until file gomenu.lzs every=1.5 timeout=30
+wait 2
+repeat key enter 150 until file world0.lzs every=1.5 timeout=20
+wait 2.5
+down up; wait 2; key space 300; wait 1
+fps; wait 4; fps; shot dos-skyroads
+up up

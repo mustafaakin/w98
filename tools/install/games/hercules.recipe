@@ -1,0 +1,12 @@
+# Disney's Hercules - recipe for tools/install/install
+dir Hercules
+exe HERCULES.EXE
+need DATA/DATA32.Z
+unpack is3 | DATA/DATA32.Z
+copy @is3
+reg HKLM\Software\Disney Interactive\Hercules\1.00 | DATA | DATA\
+reg HKLM\Software\Disney Interactive\Hercules\1.00 | User Path | D:\HERCULES
+reg HKLM\Software\Disney Interactive\Hercules\1.00 | BitVersion | 32 Bit
+reg HKLM\Software\Disney Interactive\Hercules\1.00 | PATH | D:\HERCULES
+reg HKLM\Software\Disney Interactive\Hercules\1.00 | EntryPoint | D:\HERCULES\Hercules.exe
+reg HKLM\Software\Disney Interactive\Hercules\1.00 | Help | D:\HERCULES\hercules.hlp

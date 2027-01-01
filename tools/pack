@@ -1,0 +1,1376 @@
+#!/usr/bin/env python3
+"""Build a single-file .w98 game package. See docs/PACKAGES.md.
+
+  tools/pack <id> [-o out.w98]                          from the local install (data/ and the disc folder)
+  tools/pack <id> --from <dir> --disc <image>           from your own copy, or a tools/install output folder
+  tools/pack dos-<id> [--from <dir>] [--disc <image>]   a known DOS game
+  tools/pack <id> --dos --from <dir> --run <cmd> [--disc <image>] [--set cycles=8000]   any other DOS game
+  tools/pack <id> --check [...]                         only check that everything needed is present
+  tools/pack --info <file.w98> [--verify]               show what a package holds
+  tools/pack <id> --trace [--data DIR] [--disc IMAGE]   record what the game touches (build/deps/<id>.tsv)
+  tools/pack <id> --recipe                              write recipes/<id>.ini from that trace
+  tools/pack --list                                     list recipes
+"""
+import argparse, fnmatch, glob, os, re, shutil, struct, subprocess, sys, tempfile, time, unicodedata, zipfile, zlib
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+DATA = os.path.join(ROOT, 'data')
+RECIPES = os.path.join(ROOT, 'recipes')
+GAMES = os.path.join(ROOT, 'games')
+DEPS = os.path.join(ROOT, 'build', 'deps')
+OUTDIR = os.path.join(ROOT, 'build', 'packages')
+sys.path.insert(0, os.path.join(ROOT, 'tools')); sys.dont_write_bytecode = True
+import paths
+ISOS = paths.discs()
+
+STORE_OVER = 256 * 1024          # files above this are stored so the runtime reads them in place
+PACKED = {'.zip', '.cab', '.jpg', '.jpeg', '.png', '.gif', '.mp3', '.ogg', '.mpg', '.mpeg', '.smk', '.bik', '.7z', '.rar', '.gz', '.avi', '.mov', '.wmv'}
+JUNK = {'.ds_store', 'thumbs.db', 'desktop.ini', '.localized', 'icon\r'}
+SYSTEM = 'C:\\WINDOWS\\SYSTEM'
+KNOWN_CODECS = {'iccvid.dll', 'ir32_32.dll', 'ir41_32.dll', 'ir50_32.dll'}   # found without SYSTEM.INI (src/media/driver.cpp)
+CODEC_OF = {'cvid': 'iccvid.dll', 'iv31': 'ir32_32.dll', 'iv32': 'ir32_32.dll', 'iv41': 'ir41_32.dll', 'iv50': 'ir50_32.dll'}
+BUILTIN = set('''kernel32 user32 gdi32 advapi32 winmm ddraw dsound dinput wsock32 ws2_32 ole32 comdlg32 shell32 dsetup glide2x glide3x
+ntdll version dplayx dinput8 comctl32 oleaut32 lz32 imm32 rpcrt4 wininet opengl32 shlwapi dciman32 mpr aweman32 tapi32 msimg32
+msvfw32 avifil32 quartz amstream msacm32'''.split())
+BUILTIN = {b + '.dll' for b in BUILTIN} | {'winspool.drv'}
+
+# System components the user supplies: name -> (what it is, substitute)
+WINE = 'Wine builds a free (LGPL) replacement'
+SYSDEPS = {
+    'msvcrt.dll': ('Microsoft C runtime', WINE + '; also ships on many game discs'),
+    'msvcrt20.dll': ('Microsoft C runtime 2.0', WINE), 'msvcrt40.dll': ('Microsoft C runtime 4.0', WINE),
+    'msvcirt.dll': ('Microsoft C++ iostream runtime', WINE), 'msvcp50.dll': ('Microsoft C++ runtime 5.0', 'no free drop-in'),
+    'msvcp60.dll': ('Microsoft C++ runtime 6.0', WINE), 'mfc42.dll': ('Microsoft Foundation Classes 4.2', 'no free drop-in; often on the game disc'),
+    'd3drm.dll': ('Direct3D retained mode', WINE + ' (partial)'), 'd3dxof.dll': ('DirectX file parser', WINE),
+    'd3drm8f.dll': ('Direct3D retained mode rasterizer', 'none'), 'd3drm16f.dll': ('Direct3D retained mode rasterizer', 'none'),
+    'd3drm24f.dll': ('Direct3D retained mode rasterizer', 'none'), 'd3drm32f.dll': ('Direct3D retained mode rasterizer', 'none'),
+    'ir32_32.dll': ('Indeo 3 video codec (videos only)', 'no drop-in'),
+    'ir41_32.dll': ('Indeo 4 video codec (videos only)', 'no drop-in'),
+    'ir41_qc.dll': ('Indeo 4 helper', 'none'), 'ir41_qcx.dll': ('Indeo 4 helper', 'none'),
+    'ir50_32.dll': ('Indeo 5 video codec (videos only)', 'no drop-in; often inside dxmedia.exe on game discs'),
+    'ir50_qc.dll': ('Indeo 5 helper', 'none'), 'ir50_qcx.dll': ('Indeo 5 helper', 'none'),
+    'iccvid.dll': ('Cinepak video codec', 'w98 has a built-in Cinepak decoder'),
+    'gm.dls': ('General MIDI sound bank', 'w98 falls back to generated instruments'),
+    'ctl3d32.dll': ('3D controls library', WINE), 'olepro32.dll': ('OLE automation helpers', WINE),
+    'asycfilt.dll': ('OLE type library helper', WINE), 'wing32.dll': ('WinG', WINE),
+    'riched32.dll': ('Rich edit control', WINE), 'riched20.dll': ('Rich edit control', WINE),
+    'qtim32.dll': ('QuickTime for Windows', 'none; the installer is often on the game disc'),
+    'cmgr32.dll': ('QuickTime component manager', 'w98 recovers it from QT32.EXE on the disc'),
+}
+def sysdep(n):
+    n = n.lower()
+    if n.endswith('.qtc'): return ('QuickTime component', 'none; installed by the QuickTime setup on the game disc')
+    return SYSDEPS.get(n)
+for _n in ('dmusic', 'dmime', 'dmloader', 'dmsynth', 'dmstyle', 'dmband', 'dmcompos', 'dmscript', 'dswave'):
+    SYSDEPS[_n + '.dll'] = ('DirectMusic', WINE + ' (partial)')
+RASTER = {'ms sans serif': 'sserife.fon', 'ms serif': 'serife.fon', 'courier': 'coure.fon', 'small fonts': 'smalle.fon',
+          'system': 'vgasys.fon', 'fixedsys': 'vgafix.fon', 'terminal': 'vgaoem.fon'}
+FAMILIES = {'arial': 'arial.ttf arialbd.ttf ariali.ttf arialbi.ttf', 'comic sans ms': 'comic.ttf comicbd.ttf',
+            'courier new': 'cour.ttf courbd.ttf couri.ttf courbi.ttf', 'tahoma': 'tahoma.ttf tahomabd.ttf',
+            'times new roman': 'times.ttf timesbd.ttf timesi.ttf timesbi.ttf', 'verdana': 'verdana.ttf verdanab.ttf verdanai.ttf verdanaz.ttf'}
+STD_FONTS = re.compile(r'^(arial|ariblk|comic|cour|impact|lucon|marlett|symbol|tahoma|times|verdana|webdings|wingding|sserife|serife|coure|smalle|vga)')
+
+
+def die(msg):
+    print('pack: ' + msg, file=sys.stderr); sys.exit(1)
+def warn(msg):
+    print('pack: warning: ' + msg, file=sys.stderr)
+def human(n):
+    for u in ('B', 'KB', 'MB', 'GB'):
+        if n < 1024 or u == 'GB': return ('%d %s' if u == 'B' else '%.1f %s') % (n, u)
+        n /= 1024
+
+
+# ---------------------------------------------------------------- ini-style files
+def read_kv(path):
+    out = []
+    with open(path, encoding='utf-8', errors='replace') as f:
+        for l in f:
+            l = l.rstrip('\r\n').rstrip(' ')
+            if not l or l[0] == '#' or '=' not in l: continue
+            k, v = l.split('=', 1); out.append((k, v))
+    return out
+
+def game_kv(gid, local=True):
+    """games/<id>.ini, with the untracked data/local/<id>.ini merged over it."""
+    p = os.path.join(GAMES, gid + '.ini')
+    out = read_kv(p) if os.path.exists(p) else []
+    loc = os.path.join(paths.LOCAL, gid + '.ini')
+    if local and out and os.path.exists(loc):
+        extra = read_kv(loc); keys = {k for k, _ in extra} - {'reg', 'patch'}
+        out = [(k, v) for k, v in out if k not in keys] + extra
+    return out
+
+def find_disc(rel):
+    p = os.path.join(ISOS, rel)
+    return paths.find_image(p) or p
+
+
+class KV:
+    def __init__(self, pairs=()): self.pairs = list(pairs)
+    def get(self, k, d=''):
+        r = d
+        for a, b in self.pairs:
+            if a == k: r = b
+        return r
+    def all(self, k): return [b for a, b in self.pairs if a == k]
+
+
+# ---------------------------------------------------------------- paths
+def ci(base, rel):
+    """Case-insensitive lookup of rel below base; None if absent."""
+    p = base
+    for part in re.split(r'[\\/]+', rel):
+        if not part or part == '.': continue
+        q = os.path.join(p, part)
+        try: names = os.listdir(p)
+        except OSError: return None
+        if part in names: p = q; continue
+        m = [n for n in names if n.lower() == part.lower()]
+        if not m: return None
+        p = os.path.join(p, m[0])
+    return p
+
+def wsplit(w):
+    """'D:\\a\\b' -> ('D', 'a/b')"""
+    w = w.replace('/', '\\')
+    if len(w) < 2 or w[1] != ':': die('not an absolute Windows path: ' + w)
+    return w[0].upper(), '/'.join(x for x in w[2:].split('\\') if x)
+def arcname(w):
+    d, r = wsplit(w); return d + ('/' + r if r else '')
+def wjoin(a, b): return a.rstrip('\\') + '\\' + b.replace('/', '\\')
+def under(w, base):
+    w, base = w.lower().rstrip('\\'), base.lower().rstrip('\\')
+    return w == base or w.startswith(base + '\\')
+def local(w):
+    d, r = wsplit(w); return ci(DATA, d + '/' + r)
+def realcase(w):
+    d, r = wsplit(w); p = local(w)
+    return w if not p else d + ':\\' + os.path.relpath(p, os.path.join(DATA, d)).replace('/', '\\')
+
+
+# ---------------------------------------------------------------- registry
+def rcanon(k):
+    k = re.sub(r'\\+', r'\\', k).strip('\\')
+    h, _, rest = k.partition('\\')
+    h = {'hkcr': 'HKLM\\Software\\CLASSES', 'hkey_classes_root': 'HKLM\\Software\\CLASSES', 'hkey_local_machine': 'HKLM',
+         'hkey_current_user': 'HKCU', 'hkey_users': 'HKU', 'hkey_current_config': 'HKCC', 'hklm': 'HKLM', 'hkcu': 'HKCU'}.get(h.lower(), h)
+    return h + ('\\' + rest if rest else '')
+
+class Reg:
+    def __init__(self): self.keys = {}   # lower -> [name, {lower: (name, type, bytes)}]
+    def key(self, k):
+        k = rcanon(k); return self.keys.setdefault(k.lower(), [k, {}])
+    def put(self, k, n, t, d): self.key(k)[1][n.lower()] = (n, t, d)
+    def get(self, k, n):
+        e = self.keys.get(rcanon(k).lower()); return e[1].get(n.lower()) if e else None
+    def has(self, k):
+        k = rcanon(k).lower(); return k in self.keys or any(x.startswith(k + '\\') for x in self.keys)
+    def tree(self, k):
+        k = rcanon(k).lower(); return [e for x, e in self.keys.items() if x == k or x.startswith(k + '\\')]
+    def merge(self, o):
+        for name, vals in o.keys.values():
+            self.key(name)
+            for n, t, d in vals.values(): self.put(name, n, t, d)
+    def tsv(self):
+        out = []
+        for name, vals in self.keys.values():
+            if not vals: out.append('%s\t\t0\t\n' % name)
+            for n, t, d in vals.values(): out.append('%s\t%s\t%d\t%s\n' % (name, n, t, d.hex()))
+        return ''.join(out).encode('cp1252', 'replace')
+
+def enc(s): return s.encode('cp1252', 'replace')
+def dec(b): return b.decode('cp1252', 'replace')
+
+def load_reg(path):
+    r = Reg()
+    raw = open(path, 'rb').read()
+    if raw[:2] == b'\xff\xfe' or raw[:8] == b'REGEDIT4' or raw.lstrip()[:7] == b'Windows':
+        text = raw.decode('utf-16') if raw[:2] == b'\xff\xfe' else dec(raw)
+        text = re.sub(r'\\\r?\n\s*', '', text); key = None
+        un = lambda s: re.sub(r'\\(.)', r'\1', s)
+        for l in text.splitlines():
+            l = l.strip()
+            if l.startswith('[') and l.endswith(']'):
+                key = None if l[1] == '-' else l[1:-1]
+                if key: r.key(key)
+                continue
+            m = re.match(r'(@|"((?:[^"\\]|\\.)*)")=(.*)', l)
+            if not m or not key: continue
+            n = un(m[2] or ''); v = m[3]
+            if v.startswith('"'): r.put(key, n, 1, enc(un(v[1:-1])) + b'\0')
+            elif v.lower().startswith('dword:'): r.put(key, n, 4, struct.pack('<I', int(v[6:], 16)))
+            elif v.lower().startswith('hex'):
+                m2 = re.match(r'hex(?:\((\w+)\))?:(.*)', v, re.I)
+                t = int(m2[1], 16) if m2[1] else 3
+                d = bytes(int(x, 16) for x in m2[2].split(',') if x.strip())
+                if t in (2, 7) and raw[:2] == b'\xff\xfe': d = enc(d.decode('utf-16-le'))
+                r.put(key, n, t, d)
+        return r
+    for l in dec(raw).splitlines():
+        c = l.split('\t')
+        if len(c) < 4: continue
+        t = int(c[2])
+        if t < 0: continue
+        if t == 0: r.key(c[0])
+        else: r.put(c[0], c[1], t, bytes.fromhex(c[3]))
+    return r
+
+def parse_val(v):
+    if v.startswith('dword:'): return 4, struct.pack('<I', int(v[6:], 0) & 0xffffffff)
+    if v.startswith('hex:'): return 3, bytes.fromhex(v[4:])
+    m = re.match(r'hex\((\d+)\):(.*)', v)
+    if m: return int(m[1]), bytes.fromhex(m[2])
+    if v.startswith('expand:'): return 2, enc(v[7:]) + b'\0'
+    if v.startswith('str:'): v = v[4:]
+    return 1, enc(v) + b'\0'
+
+def fmt_val(t, d):
+    if t == 4 and len(d) == 4: return 'dword:%d' % struct.unpack('<I', d)
+    if t in (1, 2):
+        s = dec(d.rstrip(b'\0'))
+        if not re.search(r'[\x00-\x1f\ufffd]', s) and s == s.rstrip(' ') and not re.match(r'(dword|hex|expand|str)[:(]', s):
+            return ('expand:' if t == 2 else '') + s
+    return ('hex:' if t == 3 else 'hex(%d):' % t) + d.hex()
+
+
+# ---------------------------------------------------------------- discs
+class Disc:
+    def __init__(self, path):
+        self.path = os.path.abspath(os.path.expanduser(path))
+        if not os.path.isfile(self.path): die('disc image not found: ' + path)
+        d, self.name = os.path.split(self.path)
+        ext = os.path.splitext(self.name)[1].lower()
+        self.files = []      # (arcname, source path or bytes)
+        self.ss, self.off = 2048, 0
+        if ext == '.cue':
+            text = open(self.path, 'rb').read().decode('latin1'); out = []; first = True; self.data = None
+            for l in text.splitlines(True):
+                m = re.match(r'(\s*FILE\s+)(?:"(.*)"|(\S+))(\s+.*)', l, re.S)
+                if m:
+                    n = m[2] or m[3]
+                    src = n if os.path.isabs(n) and os.path.isfile(n) else ci(d, n.replace('\\', '/')) or ci(d, re.split(r'[\\/]', n)[-1])
+                    if not src: die('%s refers to %s, which is missing' % (self.name, n))
+                    if (m[4].split() or ['BINARY'])[0].upper() != 'BINARY': die('unsupported cue track type %s in %s' % (m[4].strip(), self.name))
+                    b = os.path.basename(src)
+                    if not any(f[0] == b for f in self.files): self.files.append((b, src))
+                    self.data = self.data or src
+                    l = '%s"%s"%s' % (m[1], b, m[4])
+                t = re.match(r'\s*TRACK\s+\d+\s+(\S+)', l)
+                if t and first:
+                    first = False; mode = t[1].upper()
+                    self.ss = 2048 if mode.endswith('2048') else 2352
+                    self.off = 0 if self.ss == 2048 else 24 if mode.startswith('MODE2') else 16
+                out.append(l)
+            if not self.data: die('no tracks in ' + self.name)
+            self.files.insert(0, (self.name, ''.join(out).encode('latin1')))
+        elif ext == '.mds':
+            stem = os.path.splitext(self.name)[0]
+            self.data = ci(d, stem + '.mdf')
+            if not self.data: die('%s needs %s.mdf beside it' % (self.name, stem))
+            self.files = [(self.name, self.path), (stem + '.mdf', self.data)]
+            try:
+                b = open(self.path, 'rb').read(); so = struct.unpack_from('<I', b, 0x50)[0]
+                n = b[so + 0xa]; to = struct.unpack_from('<I', b, so + 0x14)[0]
+                for i in range(n):
+                    e = to + i * 80
+                    if b[e + 4] > 99: continue
+                    self.ss = struct.unpack_from('<H', b, e + 0x10)[0]
+                    self.off = 0 if self.ss == 2048 else 24 if b[e] & 15 in (11, 12) else 16
+                    break
+            except (struct.error, IndexError): die('damaged mds file: ' + self.name)
+        elif ext in ('.iso', '.bin', '.img'):
+            self.data = self.path; self.files = [(self.name, self.path)]
+            h = open(self.path, 'rb').read(16)
+            if len(h) == 16 and h[0] == 0 and h[1] == 0xff and h[10] == 0xff:
+                self.ss = 2352; self.off = 24 if h[15] == 2 else 16
+        else: die('unsupported disc image %s (use .iso, .cue, .mds, .bin or .img)' % self.name)
+        vd = self.read(16, 0, 2048)
+        if vd[1:6] != b'CD001': die('%s does not hold an ISO 9660 data track' % self.name)
+        self.label = vd[40:72].decode('latin1').strip()
+        self.root = struct.unpack_from('<I', vd, 158)[0], struct.unpack_from('<I', vd, 166)[0]
+        self.joliet = False
+        for s in range(17, 32):
+            v = self.read(s, 0, 2048)
+            if len(v) < 2048 or v[0] == 255: break
+            if v[0] == 2 and v[88] == 37:
+                self.joliet = True; self.root = struct.unpack_from('<I', v, 158)[0], struct.unpack_from('<I', v, 166)[0]
+                jl = v[40:72].decode('utf-16-be', 'replace').split('\0')[0].strip()
+                if jl: self.label = jl
+
+    def read(self, lba, off, n):
+        with open(self.data, 'rb') as f:
+            if self.ss == 2048:
+                f.seek(lba * 2048 + off); return f.read(n)
+            s0, s1 = off // 2048, (off + n + 2047) // 2048
+            f.seek((lba + s0) * self.ss); raw = f.read((s1 - s0) * self.ss)
+            b = b''.join(raw[i + self.off:i + self.off + 2048] for i in range(0, len(raw), self.ss))
+            return b[off % 2048:off % 2048 + n]
+
+    def walk(self, node=None, pre='', depth=0):
+        lba, size = node or self.root
+        b = self.read(lba, 0, min(size, 8 << 20)); i = 0
+        while i + 33 < len(b):
+            l = b[i]
+            if not l: i = (i // 2048 + 1) * 2048; continue
+            e = b[i:i + l]; i += l
+            nl = e[32]; nm = e[33:33 + nl]
+            if (nl == 1 and nm[0] <= 1) or e[25] & 4: continue
+            name = (nm.decode('utf-16-be', 'replace') if self.joliet else nm.decode('latin1')).split(';')[0].rstrip('.')
+            loc = struct.unpack_from('<I', e, 2)[0], struct.unpack_from('<I', e, 10)[0]
+            if e[25] & 2:
+                if depth < 8: yield from self.walk(loc, pre + name + '/', depth + 1)
+            else: yield pre + name, loc
+
+
+# ---------------------------------------------------------------- PE imports
+def pe_imports(d):
+    try:
+        o = struct.unpack_from('<I', d, 0x3c)[0]
+        if d[:2] != b'MZ' or d[o:o + 4] != b'PE\0\0': return []
+        ns, = struct.unpack_from('<H', d, o + 6); osz, = struct.unpack_from('<H', d, o + 20); oh = o + 24
+        secs = [struct.unpack_from('<IIII', d, oh + osz + 40 * i + 8) for i in range(ns)]
+        def r2o(r):
+            for vs, va, rs, rp in secs:
+                if va <= r < va + max(vs, rs): return r - va + rp
+            return r
+        ir, = struct.unpack_from('<I', d, oh + 104); out = []
+        if not ir: return out
+        a = r2o(ir)
+        while len(out) < 200:
+            nm, = struct.unpack_from('<I', d, a + 12)
+            if not nm: break
+            s = r2o(nm); n = d[s:d.index(b'\0', s)].decode('latin1').lower()
+            out.append('msvcrt.dll' if n == 'crtdll.dll' else n); a += 20
+        return out
+    except (struct.error, ValueError, IndexError): return []
+
+
+# ---------------------------------------------------------------- tracing
+def find_bin():
+    c = [os.environ.get('W98_BIN')]
+    if os.environ.get('W98_DEV'): c.append(os.path.join(ROOT, 'build/dev', os.environ['W98_DEV'], 'w98'))
+    c += [os.path.join(ROOT, 'build/w98'), os.path.join(ROOT, 'build/stable/w98')]
+    for b in c:
+        if b and os.access(b, os.X_OK): return b
+    die('no w98 binary; run make or set W98_BIN')
+
+TRACE_DISC = None
+
+def trace(gid):
+    script = os.path.join(ROOT, 'tests/play', gid + '.txt')
+    if os.path.exists(script):
+        s = ''.join(l for l in open(script) if not l.startswith('#')) + 'quit\n'; t = 240
+    else:
+        s = 'wait 10; key esc; wait 4; key enter; wait 4; key enter; wait 4; click 320 240; wait 5; quit\n'; t = 60
+    os.makedirs(DEPS, exist_ok=True)
+    out = os.path.join(DEPS, gid + '.tsv')
+    print('tracing %s (%s)...' % (gid, 'play script' if t == 240 else 'short boot run'), file=sys.stderr)
+    with tempfile.TemporaryDirectory() as tmp:
+        sf = os.path.join(tmp, 's.txt'); open(sf, 'w').write(s)
+        env = dict(os.environ, W98_DEPS=out, W98_MUTE='1', W98_ROOT=ROOT)
+        with open(os.path.join(DEPS, gid + '.log'), 'w') as log:
+            subprocess.run(['nice', '-n', '10', find_bin(), gid, '--headless', '--lenient', '--scale', '1', '--saves', tmp + '/saves',
+                            '--shots', tmp, '--timeout', str(t), '--script', '@' + sf, '--data', DATA] + (['--iso', TRACE_DISC] if TRACE_DISC else []), env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
+    if not os.path.exists(out): die('tracing failed; see ' + os.path.join(DEPS, gid + '.log'))
+    return out
+
+
+# ---------------------------------------------------------------- recipe generation
+SECRET = re.compile(r'(product.?(id|key)|cd.?key|serial|reg.?key|registration.?(code|key|number)|licen[cs]e.?(key|code|number)|activation|password|passwd|digitalproduct|^pid$|^key$|unlock.?code)', re.I)
+PERSON = re.compile(r'^(user|user.?name|player|player.?name|owner|reg(istered)?.?(owner|name|user)|def.?name|current user|last.?user|last.?player|pilot|driver.?name|gamer|nick.?name)$', re.I)
+ORG = re.compile(r'^(reg(istered)?.?(org|organization|organisation|company)|company|def.?company|organi[sz]ation)$', re.I)
+PRIVATE = re.compile(r'(e-?mail|address|phone|computer.?name|machine.?(guid|id)|last.?ip|ip.?addr|hostname)', re.I)
+SYSTEM_KEYS = re.compile(r'^hk(lm\\(software\\(microsoft\\(windows|directx|direct3d|directdraw|directplay|directmusic|directsound|multimedia|internet|ole|active setup|cryptography|shared tools)|classes|policies|odbc|intel|3dfx|description|clients|installshield|soundfont|eacom|microsoft\\ms setup)|system|enum|hardware|config|network|security)|cu\\(software\\(microsoft\\(windows|internet|multimedia|directx|directmusic)|intel|policies)|control panel|keyboard layout|appEvents|network|installlocationsmru|remoteaccess|eudc|identities))', re.I)
+SHARED_INI = {'c:\\windows\\win.ini', 'c:\\windows\\system.ini', 'c:\\windows\\control.ini'}
+NOISE_KEYS = re.compile(r'^hk(lm|cu)(\\software(\\microsoft(\\windows(\\currentversion)?)?)?)?$|^hklm\\software\\classes$', re.I)
+
+
+def ini_sections(path):
+    raw = open(path, 'rb').read()
+    return parse_ini(raw[2:].decode('utf-16-le', 'replace') if raw[:2] == b'\xff\xfe' else dec(raw))
+
+def parse_ini(text):
+    secs = {}; cur = None
+    for l in text.replace('\0', '').splitlines():
+        l = l.strip()
+        if len(l) > 1 and l[0] == '[':
+            cur = l[1:].split(']')[0].strip(); secs.setdefault(cur, []); continue
+        if cur is None or not l or l[0] == ';' or '=' not in l: continue
+        k, v = l.split('=', 1); secs[cur].append((k.strip(), v.strip()))
+    return secs
+
+
+NO_RECIPE = {}   # games that cannot be packaged from a legitimate copy
+
+
+def installer_recipe(gid):
+    """What tools/install writes for this game, or None."""
+    path = os.path.join(ROOT, 'tools/install/games', gid + '.recipe')
+    if not os.path.exists(path): return None
+    out = {'reg': [], 'ini': {}, 'optional': set(), 'dir': ''}
+    lines = open(path, encoding='utf-8').read().split('\n'); i = 0
+    while i < len(lines):
+        l = lines[i].strip(); i += 1
+        if not l or l[0] == '#': continue
+        cmd, _, rest = l.partition(' ')
+        args = [x.strip().replace('{dir}', 'D:\\' + out['dir']) for x in re.split(r'(?:^| )\|(?: |$)', rest.strip())] if rest.strip() else []
+        if cmd == 'dir': out['dir'] = args[0].replace('/', '\\')
+        elif cmd == 'reg': out['reg'].append(args)
+        elif cmd == 'runtime' and 'optional' in rest.lower(): out['optional'].add(args[0].lower())
+        elif cmd == 'write':
+            body = []
+            while lines[i].strip() != 'end': body.append(lines[i].replace('{dir}', 'D:\\' + out['dir'])); i += 1
+            i += 1
+            if args[0][:2].upper() == 'C:': out['ini']['C:\\' + args[0][2:].strip('/').replace('/', '\\')] = '\n'.join(body)
+    return out
+
+
+def make_recipe(gid, tracefile, reg=None, fresh=None):
+    g = KV(game_kv(gid))
+    rp = os.path.join(DATA, 'registry.tsv')
+    reg = reg or (load_reg(rp) if os.path.exists(rp) else Reg())
+    exe = g.get('exe'); parts = exe.split('\\')
+    install = ''
+    if exe[:1].upper() == 'D':
+        install = '\\'.join(parts[:2])
+        top = local(install)
+        # D:\Vendor\Game\game.exe with nothing else under Vendor
+        if len(parts) > 3 and top and [n for n in os.listdir(top) if n.lower() not in JUNK] == [os.path.basename(local('\\'.join(parts[:3])) or '')]:
+            install = '\\'.join(parts[:3])
+    rows = [l.rstrip('\n').split('\t') for l in open(tracefile, encoding='cp1252', errors='replace')]
+    full = os.path.exists(os.path.join(ROOT, 'tests/play', gid + '.txt'))
+    if not install:   # runs from the disc but keeps files on D:
+        for c in rows:
+            if c[0] == 'file' and c[2][:1] == 'D' and len(c[2]) > 3 and c[3] == 'base':
+                install = realcase('\\'.join(c[2].split('\\')[:2])); break
+    owner = reg.get('HKLM\\Software\\Microsoft\\Windows\\CurrentVersion', 'RegisteredOwner')
+    owner = dec(owner[2].rstrip(b'\0')) if owner else ''
+    overrides = {(rcanon(r.split('|')[0]).lower(), r.split('|')[1].lower()) for r in g.all('reg')}
+
+    def tmpl(s):
+        if install:
+            leaf = install.rsplit('\\', 1)[-1]
+            for x in (install, install[:-len(leaf)] + leaf.replace(' ', '')[:6] + '~1'):
+                s = re.sub(re.escape(x) + r'(?=[\\/";,]|$)', lambda m: '{install}', s, flags=re.I)
+        s = re.sub(r'(?<![A-Za-z])[eE]:(?=\\|$)', '{cd}', s)
+        return re.sub(r'(?i)^c:\\windows(?=\\|$)', '{windows}', s)
+    def scrub(name, s):
+        """-> (kind, value) kind in ok|ask|drop"""
+        if SECRET.search(name): return 'ask', ''
+        if PRIVATE.search(name): return 'drop', ''
+        if ORG.match(name) and not s.strip(): return 'ok', ''
+        if re.match(r'^reg(istered)?.?(org|organization|organisation|company)$|^def.?company$', name, re.I): return 'ok', ''
+        if re.fullmatch('[eE]', s) and re.search(r'(cd|src|source|drive|letter)', name, re.I): return 'ok', '{cdletter}'
+        if owner and len(owner) > 2 and owner.lower() in s.lower(): return 'ok', re.sub(re.escape(owner), '{user}', s, flags=re.I)
+        if PERSON.match(name) and s and not s.isdigit(): return 'ok', '{user}'
+        return 'ok', tmpl(s)
+
+    also, req, keys, vals, asks, notes = [], [], {}, {}, {}, []
+    files, inis, dirs, deps, optdeps = {}, {}, {}, {}, {}
+    inst = installer_recipe(gid)
+    created = set(); first = {}; ini_used = {}; loaded = set(); e_used = False; mods = []
+
+    def add_val(k, n, t, d, extra=False):
+        k = rcanon(k); k = reg.keys.get(k.lower(), [k])[0]; kk = (k.lower(), n.lower())
+        if kk in vals or kk in asks: return
+        if extra and inst: return   # the installer's verified set stands in for untraced values
+        if extra and (SECRET.search(n) or re.search(r'uninst', n, re.I) or (not n and not d.strip(b'\0'))): return
+        if kk in overrides:
+            base = reg.get(k, n)
+            if not base: keys.setdefault(k.lower(), k); return
+            n, t, d = base
+        if t in (1, 2):
+            s = dec(d.rstrip(b'\0')); kind, v = scrub(n, s)
+            if kind == 'ask': asks[kk] = (k, n); return
+            if kind == 'drop': notes.append('left out %s\\%s (personal)' % (k, n)); return
+            f = fmt_val(t, enc(v) + b'\0')
+        else:
+            if SECRET.search(n): asks[kk] = (k, n); return
+            if owner and len(owner) > 2 and (owner.lower().encode() in d.lower() or owner.lower().encode('utf-16-le') in d.lower()):
+                notes.append('left out %s\\%s (binary data holding a personal name)' % (k, n)); return
+            f = fmt_val(t, d)
+        vals[kk] = (k, n, f)
+
+    for c in rows:
+        if c[0] == 'module': mods.append(c[2])
+        elif c[0] == 'ini' and c[1] == 'get': ini_used.setdefault(c[2].lower(), []).append((c[3], c[4]))
+        elif c[0] == 'file' and c[1] == 'load': loaded.add(c[2].lower())
+        if c[0] == 'file' and c[1] in ('read', 'load', 'write', 'replace', 'delete'): first.setdefault(c[2].lower(), c[1])
+
+    for c in rows:
+        kind, op = c[0], c[1]
+        if kind == 'reg':
+            k = rcanon(c[2]); kl = k.lower(); k = reg.keys.get(kl, [k])[0]
+            if op == 'create': created.add(kl); continue
+            if kl in created: continue
+            if op in ('open', 'enum', 'enumval', 'info'):
+                if not reg.has(k) or NOISE_KEYS.match(k): continue
+                keys.setdefault(kl, k)
+                if op == 'enumval' or (op == 'info' and not SYSTEM_KEYS.match(k)):
+                    for n, t, d in reg.keys.get(kl, [k, {}])[1].values(): add_val(k, n, t, d)
+                if op in ('enum', 'info'):
+                    sub = [e for e in reg.tree(k) if e[0].lower() != kl]
+                    if len(sub) <= 64 and not (op == 'info' and SYSTEM_KEYS.match(k)):
+                        sysk = bool(SYSTEM_KEYS.match(k))
+                        for name, vv in sub:
+                            if sysk and name.count('\\') > k.count('\\') + 1: continue
+                            keys.setdefault(name.lower(), name)
+                            if not sysk:
+                                for n, t, d in vv.values(): add_val(name, n, t, d, True)
+                    elif sub: notes.append('enumerates %s (%d subkeys); not included' % (k, len(sub)))
+            elif op == 'get':
+                base = reg.get(k, c[3])
+                if base: add_val(k, *base)
+                elif (kl, c[3].lower()) in overrides: keys.setdefault(kl, k)
+        elif kind == 'font' and op == 'use':
+            if c[4].startswith('EnumFont'): continue
+            f = c[2].lower() or RASTER.get(c[3].lower())
+            if not f: continue
+            p = 'C:\\WINDOWS\\FONTS\\' + f
+            (optdeps if STD_FONTS.match(f) else deps)[p.lower()] = p
+        elif kind == 'file':
+            p, layer, api = c[2], c[3], c[4]
+            lp = p.lower()
+            if lp.startswith('e:'): e_used = True; continue
+            if layer != 'base': continue
+            if lp.startswith('d:'):
+                if len(p) <= 3 or (install and (under(p, install) or under(install, p))): continue
+                top = '\\'.join(p.split('\\')[:2])
+                if op in ('read', 'load', 'write', 'stat', 'list') and top.lower() not in [a.lower() for a in also]: also.append(realcase(top))
+                continue
+            if first.get(lp) in ('replace', 'delete'): continue   # the game writes it before reading
+            if lp.startswith('c:\\windows\\fonts') or lp in ('c:\\', 'c:\\windows', 'c:\\windows\\system', 'c:\\windows\\temp'): continue
+            base = lp.rsplit('\\', 1)[-1]
+            if op in ('dir', 'list'):
+                if not lp.startswith('c:\\windows\\system\\'): dirs.setdefault(lp, realcase(p))
+                continue
+            if lp.startswith('c:\\windows\\system\\'):
+                if op == 'read' and api != '-' and lp not in loaded and (base in KNOWN_CODECS or base.endswith('.dll')): continue  # codec probe
+                if op == 'stat' and lp not in loaded and base.endswith('.dll'): continue
+                rp = realcase(p)
+                (optdeps if base in ('gm.dls', 'iccvid.dll') else deps)[lp] = rp
+                continue
+            files.setdefault(lp, realcase(p))
+
+    # Keys that belong to this game but were not reached by the trace.
+    bins = b''
+    if install and local(exe): bins = open(local(exe), 'rb').read().lower()
+    ref = None
+    if install:
+        alts = [re.escape(install)]
+        leaf = install.rsplit('\\', 1)[-1]
+        if len(leaf) > 8 or ' ' in leaf: alts.append(re.escape(install[:-len(leaf)] + leaf.replace(' ', '')[:6] + '~1'))
+        ref = re.compile(('(?:%s)' % '|'.join(alts)).encode() + rb'(?=[\\/"\x00;,]|$)', re.I)
+    roots = set()
+    for kl, (name, vv) in reg.keys.items():
+        if SYSTEM_KEYS.match(kl) or not re.match(r'hk(lm|cu)\\software\\', kl): continue
+        depth = 5 if kl.split('\\')[2:4] == ['microsoft', 'microsoft games'] or kl.split('\\')[3:4] == ['setup'] else 4
+        seg = name.split('\\')
+        if len(seg) < depth: continue
+        root = '\\'.join(seg[:depth])
+        hit = ref and any(t in (1, 2) and ref.search(d) for _, t, d in vv.values())
+        hit = hit or (len(root) > 20 and root.split('\\', 1)[1].lower().encode() + b'\0' in bins)
+        if hit: roots.add(root)
+    for root in sorted(roots):
+        tree = reg.tree(root)
+        if sum(len(vv) for _, vv in tree) > 200: continue
+        for name, vv in tree:
+            if re.search(r'\\uninst', name, re.I): continue
+            before = len(vals)
+            for n, t, d in vv.values():
+                if len(d) <= 4096: add_val(name, n, t, d, True)
+            if len(vals) > before: keys.setdefault(name.lower(), name)
+    if ref:
+        wd = os.path.join(DATA, 'C', 'WINDOWS')
+        for f in sorted(os.listdir(wd)):
+            src = os.path.join(wd, f); p = 'C:\\WINDOWS\\' + f
+            if f.lower().endswith('.ini') and os.path.getsize(src) < 65536 and p.lower() not in SHARED_INI and ref.search(open(src, 'rb').read()):
+                if f.lower().encode() in bins: files.setdefault(p.lower(), p)
+
+    # Game-specific keys: keep the whole key so settings read later in the game are there too.
+    for kl, k in list(keys.items()) + [(v[0].lower(), v[0]) for v in list(vals.values())]:
+        if SYSTEM_KEYS.match(k) or kl.count('\\') < 2: continue
+        if kl.startswith(('hklm\\software\\microsoft\\', 'hkcu\\software\\microsoft\\')) and kl.count('\\') < 3: continue
+        for n, t, d in reg.keys.get(kl, [k, {}])[1].values():
+            if len(d) <= 4096: add_val(k, n, t, d, True)
+    for r in g.all('reg'):
+        k = rcanon(r.split('|')[0]); k = reg.keys.get(k.lower(), [k])[0]
+        if reg.has(k):
+            keys.setdefault(k.lower(), k)
+            if not SYSTEM_KEYS.match(k):
+                for n, t, d in reg.keys.get(k.lower(), [k, {}])[1].values():
+                    if len(d) <= 4096: add_val(k, n, t, d, True)
+
+    if inst:
+        # The installer's set is what a fresh install holds; keep only system keys from the trace.
+        vals = {k: v for k, v in vals.items() if SYSTEM_KEYS.match(k[0])}
+        keys = {k: v for k, v in keys.items() if SYSTEM_KEYS.match(k)}
+        asks = {}
+        for x in inst['reg']:
+            k = rcanon(x[0]); keys.setdefault(k.lower(), k)
+            if len(x) < 3: continue
+            kk = (k.lower(), x[1].lower())
+            t, d = parse_val(x[2])
+            vals[kk] = (k, x[1], fmt_val(t, enc(scrub(x[1], x[2])[1] or x[2]) + b'\0') if t == 1 else x[2])
+
+    # C: ini files become templates.
+    plain = []; blobs = []
+    for lp, p in files.items():
+        src = local(p)
+        if not src or os.path.isdir(src): continue
+        if lp.endswith('.ini') and os.path.getsize(src) < 65536:
+            secs = ini_sections(src)
+            if lp in SHARED_INI:
+                want = ini_used.get(lp, [])
+                if lp.endswith('system.ini'):
+                    names = {d.rsplit('\\', 1)[-1].lower() for d in deps.values()}
+                    for s, kv in secs.items():
+                        if s.lower() == 'drivers32':
+                            for k, v in kv:
+                                if v.lower() in names and v.lower() not in KNOWN_CODECS: inis.setdefault(p, []).append((s, k, v))
+                for s, kv in secs.items():
+                    for k, v in kv:
+                        if any((ws == '*' or ws.lower() == s.lower()) and (wk == '*' or wk.lower() == k.lower()) for ws, wk in want):
+                            kind, v2 = scrub(k, v)
+                            if kind == 'ok': inis.setdefault(p, []).append((s, k, v2))
+                            else: notes.append('left out %s [%s] %s' % (p, s, k))
+            else:
+                out = inis.setdefault(p, [])
+                used = {ws.lower() for ws, _ in ini_used.get(lp, [])}
+                for s, kv in secs.items():
+                    if re.match(r'uninst', s, re.I) and s.lower() not in used: continue
+                    for k, v in kv:
+                        read = any(ws.lower() == s.lower() and wk.lower() in (k.lower(), '*') for ws, wk in ini_used.get(lp, []))
+                        if not read and (re.match(r'uninst', s, re.I) or re.match(r'uninst', k, re.I)): continue
+                        kind, v2 = scrub(k, v)
+                        if kind == 'ok': out.append((s, k, v2))
+                        else: notes.append('left out %s [%s] %s' % (p, s, k))
+            continue
+        raw = open(src, 'rb').read()
+        if len(raw) <= 512 and not (owner and owner.lower().encode() in raw.lower()): blobs.append((p, raw.hex()))
+        else: plain.append(p)
+    for p, text in (inst or {'ini': {}})['ini'].items():
+        old = next((q for q in inis if q.lower() == p.lower()), None)
+        new = [(s, k, tmpl(v)) for s, kv in parse_ini(text).items() for k, v in kv]
+        if old and p.lower() in SHARED_INI:
+            got = {(s.lower(), k.lower()) for s, k, _ in new}
+            new += [e for e in inis.pop(old) if (e[0].lower(), e[1].lower()) not in got]
+        elif old: inis.pop(old)
+        inis[p] = new
+
+    # Required files: the executables, the modules loaded from the install, and the largest data files.
+    if install:
+        def need(p):
+            if under(p, install) and local(p) and (not fresh or ci(fresh, p[len(install) + 1:])):
+                r = realcase(p)[len(install) + 1:]
+                if r.lower() not in [x.lower() for x in req]: req.append(r)
+        need(exe)
+        if g.get('alt'): need(g.get('alt'))
+        for m in mods:
+            if len(req) < 5 and m.lower().endswith(('.dll', '.exe')): need(m)
+        for k, v in g.pairs:
+            if k.startswith('copy.'): need(wjoin(exe.rsplit('\\', 1)[0], v.split('|')[0]))
+        big = {}
+        for c in rows:
+            if c[0] == 'file' and c[1] in ('read', 'load') and c[3] == 'base' and under(c[2], install):
+                src = local(c[2])
+                if not src or not os.path.isfile(src) or os.path.getsize(src) < 16384: continue
+                if re.search(r'\.(ini|cfg|log|sav|txt|exe|dll|tmp|usr|hst|ico|isu|bmp|wav|mp3|mus|xa|avi|mpg|smk|bik)$', src, re.I): continue
+                rel = c[2][len(install) + 1:]
+                if re.search(r'(^|\\)(user|users|save|saves|savegame|savedata|players|profiles|var|tmp|temp|config)\\|english', rel, re.I): continue
+                # Prefer shallow files, which tend to be the main archives.
+                big[c[2].lower()] = (-min(rel.count('\\'), 3), os.path.getsize(src), c[2])
+        for *_, p in sorted(big.values(), reverse=True)[:2]: need(p)
+
+    # Static imports catch DLLs a short trace missed.
+    exedir = os.path.dirname(local(exe)) if install and local(exe) else None
+    def scan(src, depth=0):
+        for n in pe_imports(open(src, 'rb').read()):
+            if n in BUILTIN or ci(os.path.dirname(src), n) or (exedir and ci(exedir, n)): continue
+            s = ci(os.path.join(DATA, 'C/WINDOWS/SYSTEM'), n)
+            if s and depth < 4:
+                p = SYSTEM + '\\' + os.path.basename(s)
+                if p.lower() not in deps: deps[p.lower()] = p; scan(s, depth + 1)
+    if exedir: scan(local(exe))
+    for m in mods:
+        s = local(m) if m[:1] in 'CD' else None
+        if s and os.path.isfile(s): scan(s)
+    # What the trace did not reach: codecs for other movies, and system DLLs named by the game's binaries.
+    disc = None
+    dp = TRACE_DISC or (find_disc(g.get('disc')) if g.get('disc') else '')
+    if dp and os.path.exists(dp):
+        try: disc = Disc(dp)
+        except SystemExit: pass
+    sysdir = os.path.join(DATA, 'C/WINDOWS/SYSTEM')
+    def opt(n):
+        f = ci(sysdir, n); k = (SYSTEM + '\\' + n).lower()
+        if f and k not in deps: optdeps.setdefault(k, SYSTEM + '\\' + os.path.basename(f))
+    def codec(hd):
+        if hd[:4] != b'RIFF': return
+        i = hd.find(b'strh')
+        while i >= 0 and hd[i + 8:i + 12] != b'vids': i = hd.find(b'strh', i + 4)
+        if i < 0: return
+        j = hd.find(b'strf', i)
+        n = CODEC_OF.get((hd[j + 24:j + 28] if j >= 0 else hd[i + 12:i + 16]).decode('latin1').lower())
+        if n: opt(n)
+    midi = False
+    if install and local(install):
+        have_local = set(); mods_all = []; avis = 0
+        for d, _, fs in os.walk(local(install)):
+            for f in fs:
+                lf = f.lower(); src = os.path.join(d, f); have_local.add(lf)
+                if lf.endswith('.avi') and avis < 60:
+                    avis += 1
+                    with open(src, 'rb') as h: codec(h.read(4096))
+                elif lf.endswith(('.mid', '.rmi', '.xmi')): midi = True
+                elif lf.endswith(('.exe', '.dll', '.ocx')) and not re.search(r'unins|setup|unwise|directx|dxsetup|dsetup|install|readme|autorun', os.path.relpath(src, local(install)), re.I):
+                    mods_all.append(src)
+        named = [n for n in SYSDEPS if n.endswith('.dll') and not n.startswith(('ir', 'iccvid', 'd3drm', 'dm', 'dswave', 'cmgr', 'qtim'))] + ['d3drm.dll']
+        for src in mods_all[:200]:
+            if os.path.getsize(src) > 16 << 20: continue
+            data = open(src, 'rb').read()
+            for n in pe_imports(data):
+                if n in SYSDEPS and n not in have_local: opt(n)
+            low = data.lower()
+            for n in named:
+                if n not in have_local and n.encode() + b'\0' in low: opt(n)
+    if disc:
+        avis = 0
+        for p, loc in disc.walk():
+            lp = p.lower()
+            if lp.endswith('.avi') and avis < 60: avis += 1; codec(disc.read(loc[0], 0, min(loc[1], 4096)))
+            elif lp.endswith(('.mid', '.rmi', '.xmi')): midi = True
+    if midi: opt('gm.dls')
+    if any(k.endswith('d3drm.dll') for k in list(deps) + list(optdeps)):
+        for n in ('d3dxof.dll', 'd3drm8f.dll', 'd3drm16f.dll', 'd3drm24f.dll', 'd3drm32f.dll'): opt(n)
+    # Fonts: the whole family of each face used, and the standard set for any game that draws GDI text.
+    fams = set()
+    for c in rows:
+        if c[0] == 'font' and c[1] == 'use' and not c[4].startswith('EnumFont'): fams.add(c[3].lower())
+    if any(c[0] == 'file' and c[2].lower() == 'c:\\windows\\fonts' for c in rows) or (not full and g.get('gfx') == 'gdi'):
+        fams |= {'arial', 'ms sans serif', 'system'}
+    for fam in sorted(fams):
+        for f in FAMILIES.get(fam, RASTER.get(fam, '')).split():
+            p = 'C:\\WINDOWS\\FONTS\\' + f
+            if p.lower() not in deps and local(p): optdeps.setdefault(p.lower(), p)
+    # Indeo helpers travel with their codec.
+    for lp in list(deps) + list(optdeps):
+        m = re.search(r'ir(41|50)_32\.dll$', lp)
+        if m:
+            for h in ('qc', 'qcx'):
+                s = ci(os.path.join(DATA, 'C/WINDOWS/SYSTEM'), 'ir%s_%s.dll' % (m[1], h))
+                if s: optdeps.setdefault((SYSTEM + '\\' + os.path.basename(s)).lower(), SYSTEM + '\\' + os.path.basename(s))
+    # Codecs and helper controls only cost videos or polish when absent.
+    for k in list(deps):
+        b = k.rsplit('\\', 1)[-1]
+        if re.match(r'ir\d\d_|riched|ctl3d32|olepro32', b) or (inst and b in inst['optional']): optdeps[k] = deps.pop(k)
+    optdeps = {k: v for k, v in optdeps.items() if k not in deps}
+
+    L = ['# Recipe for %s. Format: docs/PACKAGES.md' % g.get('title', gid), 'title=' + g.get('title', gid),
+         'traced=' + ('play' if full else 'boot'), '']
+    L.append('install=' + install)
+    L += ['also=' + a for a in also]
+    L += ['require=' + r for r in req]
+    image = disc
+    disc = TRACE_DISC or g.get('disc')
+    if disc:
+        # Disc checks and CD audio leave no file access behind, so a disc is always expected.
+        L.append('disc=required')
+        if image: L.append('disclabel=' + image.label)
+    else: L.append('disc=none')
+
+    have = {v[0].lower() for v in vals.values()}
+    bare = [k for kl, k in keys.items() if not any(h == kl or h.startswith(kl + '\\') for h in have) and not any(o.startswith(kl + '\\') for o in keys)]
+    if bare or vals or asks:
+        L += ['', '# Registry']
+        L += ['regkey=' + k for k in bare]
+        order = {}
+        for v in vals.values(): order.setdefault(v[0].lower(), len(order))
+        L += ['reg=%s|%s|%s' % v for v in sorted(vals.values(), key=lambda v: order[v[0].lower()])]
+        for k, n in asks.values():
+            t = (reg.get(k, n) or (0, 1))[1]
+            L.append('regask=%s|%s|%s' % (k, n, 'value tied to your own copy or Windows install' + (' (dword:N)' if t == 4 else '')))
+    if inis or plain or dirs or blobs:
+        L += ['', '# Files on C:']
+        L += ['dir=' + d for dl, d in dirs.items() if not any(f.startswith(dl + '\\') for f in list(files) + list(dirs))]
+        for p, kv in inis.items():
+            if not kv: L.append('empty=' + p)
+            L += ['ini=%s|%s|%s|%s' % (p, s, k, v) for s, k, v in kv]
+        L += ['blob=%s|%s' % b for b in blobs]
+        L += ['file=' + p for p in plain]
+    short = lambda p: p.rsplit('\\', 1)[-1].lower() if p.lower().rsplit('\\', 1)[0] in (SYSTEM.lower(), 'c:\\windows\\fonts') else p
+    if deps or optdeps:
+        L += ['', '# Windows components the user supplies (--deps <dir>)']
+        for tag, dd in (('dep', deps), ('optdep', optdeps)):
+            last = None
+            for p in sorted(dd.values(), key=lambda p: ('fonts' in p.lower(), p.lower())):
+                b = p.rsplit('\\', 1)[-1].lower()
+                what, sub = sysdep(b) or (('Windows font', 'w98 substitutes a host font') if 'fonts' in p.lower() and tag == 'optdep'
+                                        else ('font installed by the game', 'none') if 'fonts' in p.lower() else ('runtime component', 'unknown'))
+                if (what, sub) != last: L.append('# %s. Substitute: %s' % (what, sub))
+                last = (what, sub)
+                L.append('%s=%s' % (tag, short(p)))
+    if notes: L += [''] + ['# note: ' + n for n in dict.fromkeys(notes)]
+    return '\n'.join(L) + '\n'
+
+
+# ---------------------------------------------------------------- building
+class Writer:
+    def __init__(self, path):
+        self.z = zipfile.ZipFile(path, 'w', allowZip64=True); self.names = set(); self.n = 0; self.raw = 0
+    def _info(self, name, mtime):
+        t = time.gmtime(max(mtime or 900000000, 315532800 + 86400))[:6]
+        i = zipfile.ZipInfo(name, t); i.external_attr = 0o644 << 16
+        i.extra = struct.pack('<HHBI', 0x5455, 5, 1, int(max(0, min(mtime or 900000000, 0x7fffffff))))
+        return i
+    def claim(self, name):
+        if name.lower() in self.names: return False
+        self.names.add(name.lower()); return True
+    def blob(self, name, data, mtime=None, store=False):
+        if not self.claim(name): return
+        i = self._info(name, mtime)
+        if store or len(data) > STORE_OVER or len(data) < 64 or os.path.splitext(name)[1].lower() in PACKED: i.compress_type = zipfile.ZIP_STORED
+        else:
+            i.compress_type = zipfile.ZIP_DEFLATED if len(zlib.compress(data, 1)) < len(data) * 0.9 else zipfile.ZIP_STORED
+        self.z.writestr(i, data); self.n += 1; self.raw += len(data)
+    def file(self, name, src, store=False):
+        st = os.stat(src)
+        if st.st_size <= STORE_OVER: return self.blob(name, open(src, 'rb').read(), st.st_mtime, store)
+        if not self.claim(name): return
+        i = self._info(name, st.st_mtime); i.compress_type = zipfile.ZIP_STORED; i.file_size = st.st_size
+        with open(src, 'rb') as f, self.z.open(i, 'w', force_zip64=st.st_size > 0x7fffffff) as o:
+            shutil.copyfileobj(f, o, 4 << 20)
+        self.n += 1; self.raw += st.st_size
+    def dir(self, name):
+        if self.claim(name):
+            i = self._info(name.rstrip('/') + '/', None); i.external_attr = (0o40755 << 16) | 0x10; self.z.writestr(i, b'')
+    def tree(self, name, src, exclude=()):
+        for d, ds, fs in os.walk(src, followlinks=True):
+            rel = os.path.relpath(d, src); rel = '' if rel == '.' else rel.replace(os.sep, '/') + '/'
+            skip = lambda n: n.lower() in JUNK or n.startswith('._') or any(fnmatch.fnmatch((rel + n).lower(), x) or fnmatch.fnmatch(n.lower(), x) for x in exclude)
+            ds[:] = [x for x in ds if not skip(x)]
+            fs = [x for x in fs if not skip(x) and os.path.isfile(os.path.join(d, x))]
+            if not fs and not ds: self.dir(name + '/' + rel if rel else name)
+            for f in fs:
+                arc = unicodedata.normalize('NFC', name + '/' + rel + f)
+                self.file(arc, os.path.join(d, f))
+    def close(self): self.z.close()
+
+
+def dep_target(d):
+    if ':' in d: return d
+    return ('C:\\WINDOWS\\FONTS\\' if d.lower().endswith(('.ttf', '.fon', '.otf')) else SYSTEM + '\\') + d
+
+
+def find_dep(name, dirs):
+    for d in dirs:
+        p = ci(d, name)
+        if p and os.path.isfile(p): return p
+    for d in dirs:
+        for sub in ('SYSTEM', 'WINDOWS/SYSTEM', 'system32', 'WINDOWS/system32', 'FONTS', 'WINDOWS/FONTS', 'WINDOWS', 'C/WINDOWS/SYSTEM', 'C/WINDOWS/FONTS'):
+            p = ci(d, sub + '/' + name)
+            if p and os.path.isfile(p): return p
+    return None
+
+
+# ---------------------------------------------------------------- DOS games
+DOS_BUILTIN = set('''cd chdir md mkdir rd rmdir del erase copy xcopy move ren rename type echo cls set path prompt ver vol dir
+exit lh loadhigh mode pause rem if goto attrib ctty break verify mount imgmount config keyb choice'''.split())
+DOS_EXT = ('.com', '.exe', '.bat')
+DISC_EXT = ('.cue', '.mds', '.iso', '.bin', '.img')
+
+def dos_games():
+    out = {}
+    for f in sorted(glob.glob(os.path.join(GAMES, '*.ini'))):
+        g = KV(game_kv(os.path.basename(f)[:-4]))
+        if g.get('dos') == '1': out[os.path.basename(f)[:-4]] = g
+    return out
+
+def dos_local(rel, image=False):
+    if not rel: return None
+    p = rel if os.path.isabs(rel) else ci(DATA, rel)
+    if image: return paths.find_image(p or os.path.join(DATA, rel)) or p
+    return p
+
+def dos_programs(run):
+    """Programs a dosrun line starts, as (path relative to C:, drive) following cd commands."""
+    cwd, drive, out = [], 'C', []
+    def walk(p):
+        p = p.replace('/', '\\'); d = drive
+        if len(p) > 1 and p[1] == ':': d, p = p[0].upper(), p[2:]
+        cur = [] if p.startswith('\\') else list(cwd)
+        for x in p.split('\\'):
+            if x == '..': cur = cur[:-1]
+            elif x and x != '.': cur.append(x)
+        return d, cur
+    for c in run.split('|'):
+        c = c.strip().lstrip('@')
+        m = re.match(r'(?i)(cd|chdir)(?=[ .\\/]|$)(.*)', c)
+        if m:
+            d, cur = walk(m[2].strip())
+            if d == drive: cwd = cur
+            continue
+        if re.fullmatch(r'[A-Za-z]:', c): drive, cwd = c[0].upper(), []; continue
+        w = re.split(r'[\s,;]+|(?=/)', c)
+        while w and w[0].lower() in ('call', 'lh', 'loadhigh'): w = w[1:]
+        if not w or not w[0] or w[0].lower() in DOS_BUILTIN or w[0].startswith(':'): continue
+        d, cur = walk(w[0])
+        if cur: out.append(('/'.join(cur), d))
+    return out
+
+def dos_find(src, rel):
+    """The file a DOS command names, trying the usual extensions."""
+    for x in ([rel] if '.' in rel.rsplit('/', 1)[-1] else []) + [rel + e for e in DOS_EXT]:
+        p = ci(src, x)
+        if p and os.path.isfile(p): return p
+
+def dos_locate(src, run):
+    """-> (folder to use as C:, missing programs). Accepts the folder itself or one holding it."""
+    need = [p for p, d in dos_programs(run) if d == 'C']
+    def miss(d): return [p for p in need if not dos_find(d, p)]
+    best = (src, miss(src))
+    if not best[1]: return best
+    for dp, dn, _ in os.walk(src, followlinks=True):
+        dn[:] = sorted(x for x in dn if not x.startswith('.')) if dp[len(src):].count(os.sep) < 2 else []
+        if dp == src: continue
+        m = miss(dp)
+        if not m: return dp, m
+    return best
+
+def dos_images(src):
+    found = []
+    for dp, dn, fn in os.walk(src, followlinks=True):
+        if dp[len(src):].count(os.sep) >= 2: dn[:] = []
+        names = [f for f in fn if f.lower().endswith(DISC_EXT) and not f.startswith('.')]
+        found += [os.path.join(dp, f) for f in ([f for f in names if f.lower().endswith(('.cue', '.mds'))] or names)]
+    return sorted(found)
+
+def dos_is_program(path):
+    """True for a DOS executable (not PE or NE)."""
+    with open(path, 'rb') as f: b = f.read(4096)
+    if b[:2] not in (b'MZ', b'ZM'): return path.lower().endswith('.com')
+    o = struct.unpack_from('<I', b, 0x3c)[0] if len(b) >= 0x40 else 0
+    return not (o >= 0x40 and b[o:o + 2] in (b'PE', b'NE'))
+
+def write_extras(w, a, gid):
+    for kind, sub, given in (('cover', 'covers', a.cover), ('shot', 'shots', a.shot)):
+        p = given or os.path.join(DATA, 'art', sub, gid + '.jpg')
+        if given and not os.path.isfile(given): die('no such image: ' + given)
+        if os.path.isfile(p):
+            ext = os.path.splitext(p)[1].lower()
+            w.file('art/%s%s' % (kind, '.png' if ext == '.png' else '.jpg'), p, store=True)
+    model = os.path.join(DATA, 'models', 'ArtCNN_C4F16.onnx')
+    if not os.path.isfile(model): model = os.path.join(ROOT, 'models', 'ArtCNN_C4F16.onnx')
+    if os.path.isfile(model): w.file('models/ArtCNN_C4F16.onnx', model)   # AI upscaler, so the device needs nothing else
+
+def write_disc(w, disc):
+    for n, s in disc.files:
+        if isinstance(s, bytes): w.blob('disc/' + n, s, store=True)
+        else: w.file('disc/' + n, s, store=True)
+
+def build_dos(a, g):
+    gid = a.id
+    known = g.get('dos') == '1'
+    run = '|'.join(a.run) if a.run else g.get('dosrun') if known else ''
+    if not run and a.exe:
+        d, f = os.path.split(a.exe.replace('/', '\\'))
+        run = ('cd %s|%s' % (d, f)) if d else f
+    if not known:
+        if not a.src or not run: die('a new DOS game needs --from <dir> --run <command>')
+        g = KV([('title', a.title or gid), ('exe', 'C:\\'), ('gfx', 'dos'), ('controls', 'action'), ('status', 'untested'), ('dos', '1')])
+    if a.title: g.pairs.append(('title', a.title))
+    rpath = a.recipe_file or os.path.join(RECIPES, gid + '.ini')
+    if a.recipe_file and not os.path.exists(rpath): die('no recipe at ' + rpath)
+    r = KV(read_kv(rpath)) if os.path.exists(rpath) else KV()
+
+    given = os.path.abspath(os.path.expanduser(a.src)) if a.src else None
+    src = given or (None if a.own else dos_local(g.get('dosroot')))
+    if not src or not os.path.isdir(src): die('DOS game folder not found: %s (pass --from <dir>)' % (a.src or g.get('dosroot')))
+    top = src
+    if known and not a.run: src, missing = dos_locate(src, run)
+    else: missing = [p for p, d in dos_programs(run) if d == 'C' and not dos_find(src, p)]
+    missing += [f for f in r.all('require') if not ci(src, f)]
+    if missing:
+        msg = 'missing from %s: %s' % (src, ', '.join(m.replace('/', '\\') for m in missing))
+        if a.allow_missing: warn(msg)
+        else: die(msg + (' (--run <command> to start it differently, or --allow-missing)' if known else ' (--allow-missing to pack anyway)'))
+
+    # ---- disc
+    img = os.path.abspath(os.path.expanduser(a.disc)) if a.disc else None
+    want = g.get('doscd')
+    if not img and want and not a.no_disc:
+        if not given and not a.own: img = dos_local(want, True)
+        else:
+            rel = os.path.relpath(want, g.get('dosroot') or '.')
+            img = (None if rel.startswith('..') else ci(src, rel)) or ci(top, rel)
+            if img and os.path.isdir(img): img = paths.find_image(img) or img
+            if not img:
+                c = dos_images(top)
+                img = c[0] if len(c) == 1 else None
+        if not img: die('this game needs its disc image: pass --disc <file.iso|.cue|.mds>')
+    folder = img if img and os.path.isdir(img) else None
+    disc = Disc(img) if img and not folder else None
+
+    # ---- settings
+    for s in a.set or []:
+        if '=' not in s: die('--set takes KEY=VALUE')
+        k, v = s.split('=', 1)
+        if k in ('id', 'format', 'dos', 'dosroot', 'doscd', 'dosrun', 'disc'): die('--set cannot change ' + k)
+        g.pairs.append((k, v))
+    lines = ['id=' + gid, 'format=1']
+    last = {k: i for i, (k, _) in enumerate(g.pairs)}
+    for i, (k, v) in enumerate(g.pairs):
+        if k in ('disc', 'id', 'format', 'dosroot', 'dosrun', 'doscd') or (k not in ('reg', 'patch') and last[k] != i): continue
+        lines.append('%s=%s' % (k, v))
+    lines += ['dosroot=dos', 'dosrun=' + run]
+    if disc: lines += ['doscd=disc/' + disc.name, 'disc=disc/' + disc.name]
+    elif folder: lines.append('doscd=cdrom')
+
+    # The MIDI sound bank, when available.
+    cdirs = [os.path.abspath(os.path.expanduser(d)) for d in a.deps or []]
+    if not given and not a.own: cdirs.append(os.path.join(DATA, 'C'))
+    bank = find_dep('gm.dls', cdirs)
+
+    if a.check:
+        print('%s: ok' % gid); return
+    # Disc images stored inside the game folder travel once, under disc/.
+    skip = set()
+    if disc:
+        skip = {os.path.realpath(disc.path)} | {os.path.realpath(s) for _, s in disc.files if isinstance(s, str)}
+    elif folder: skip = {os.path.realpath(folder)}
+    if want and not given and dos_local(want, True) and not skip:
+        skip = {os.path.realpath(dos_local(want, True))}
+        if dos_local(want, True).lower().endswith('.cue'):
+            d0 = Disc(dos_local(want, True)); skip |= {os.path.realpath(s) for _, s in d0.files if isinstance(s, str)}
+    ex = [x.lower().replace('\\', '/') for x in r.all('exclude')]
+    for p in skip:
+        rel = os.path.relpath(p, os.path.realpath(src))
+        if not rel.startswith('..'):
+            d = os.path.dirname(rel)
+            whole = d and all(os.path.realpath(os.path.join(os.path.dirname(p), n)) in skip for n in os.listdir(os.path.dirname(p)) if n.lower() not in JUNK)
+            ex.append(glob.escape((d if whole else rel).replace(os.sep, '/').lower()))
+
+    out = os.path.abspath(os.path.expanduser(a.o or os.path.join(OUTDIR, gid + '.w98')))
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    tmp = out + '.part'
+    w = Writer(tmp)
+    try:
+        w.blob('game.ini', ('\n'.join(lines) + '\n').encode())
+        write_extras(w, a, gid)
+        if bank: w.file('C/WINDOWS/SYSTEM/GM.DLS', bank)
+        w.dir('dos')
+        w.tree('dos', src, ex)
+        if disc: write_disc(w, disc)
+        if folder: w.tree('cdrom', folder)
+        w.close(); os.replace(tmp, out)
+    except BaseException:
+        try: w.close()
+        except Exception: pass
+        if os.path.exists(tmp): os.remove(tmp)
+        raise
+    print('%s: %d files, %s' % (out, w.n, human(os.path.getsize(out))))
+
+
+def build(a):
+    gid = a.id
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', gid or ''): die('the id may only hold letters, digits, - and _')
+    if gid in NO_RECIPE: die('%s cannot be packaged: %s' % (gid, NO_RECIPE[gid]))
+    gpath = os.path.join(GAMES, gid + '.ini'); rpath = a.recipe_file or os.path.join(RECIPES, gid + '.ini')
+    own = bool(a.src or a.own) or not os.path.isdir(os.path.join(DATA, 'D'))
+    # Local settings describe this machine's copy, so another copy only gets them when it is that same folder.
+    g = KV(game_kv(gid))
+    if a.src or a.own:
+        mine = dos_local(g.get('dosroot')) if g.get('dos') == '1' else None
+        if not (mine and a.src and os.path.realpath(mine) == os.path.realpath(os.path.expanduser(a.src))): g = KV(game_kv(gid, False))
+    if g.get('dos') == '1' or a.dos or a.run: return build_dos(a, g)
+    if os.path.exists(rpath): r = KV(read_kv(rpath))
+    elif a.recipe_file: die('no recipe at ' + rpath)
+    elif g.pairs and not own:
+        t = os.path.join(DEPS, gid + '.tsv')
+        if not os.path.exists(t): trace(gid)
+        os.makedirs(RECIPES, exist_ok=True); open(rpath, 'w').write(make_recipe(gid, t))
+        print('wrote ' + os.path.relpath(rpath)); r = KV(read_kv(rpath))
+    elif a.src and a.exe:
+        inst = 'D:\\' + gid
+        # A folder inside <root>/D/ keeps its path, so registry entries written by setup stay valid.
+        m = re.match(r'(.+)/D/(.+)$', os.path.abspath(os.path.expanduser(a.src)))
+        if m and (os.path.isdir(m[1] + '/C') or os.path.isfile(m[1] + '/registry.tsv')): inst = 'D:\\' + m[2].replace('/', '\\')
+        r = KV([('install', inst), ('disc', 'optional')])
+        g = KV([('title', a.title or gid), ('exe', inst + '\\' + a.exe.replace('/', '\\')), ('status', 'untested'), ('controls', 'action')])
+    else: die('unknown game "%s". `tools/pack --list` shows the recipes; for another game pass --from <dir> --exe <file.exe>' % gid)
+    if not g.pairs: die('games/%s.ini is missing' % gid)
+    if a.exe and os.path.exists(gpath): g.pairs.append(('exe', wjoin(r.get('install'), a.exe) if ':' not in a.exe else a.exe))
+    if a.title: g.pairs.append(('title', a.title))
+
+    install = r.get('install')
+    def tmpl(s):
+        return (s.replace('{install}', install).replace('{cd}', 'E:').replace('{cdletter}', 'E').replace('{user}', a.user)
+                 .replace('{windows}', 'C:\\WINDOWS').replace('{system}', SYSTEM))
+
+    # ---- installed files
+    trees = []; droot = None   # droot: a data folder made by tools/install (D/, C/, registry.tsv)
+    if install:
+        src = os.path.abspath(os.path.expanduser(a.src)) if a.src else local(install)
+        if a.src and src:
+            rel = 'D/' + wsplit(install)[1]
+            up = src
+            for _ in rel.split('/'): up = os.path.dirname(up)
+            for cand in (src, up):
+                inner = ci(cand, rel)
+                if inner and (os.path.isdir(os.path.join(cand, 'C')) or os.path.isfile(os.path.join(cand, 'registry.tsv'))):
+                    droot, src = cand, inner; break
+        if not src or not os.path.isdir(src): die('installed game not found: %s (pass --from <dir>)' % (a.src or install))
+        missing = [f for f in r.all('require') if not ci(src, f)]
+        exe = g.get('exe')
+        if under(exe, install) and not ci(src, exe[len(install) + 1:]):
+            # Accept the parent folder of the install.
+            inner = ci(src, wsplit(install)[1]) or ci(src, install.rsplit('\\', 1)[-1])
+            if inner and ci(inner, exe[len(install) + 1:]): src = inner; missing = [f for f in r.all('require') if not ci(src, f)]
+            else: die('%s is not in %s' % (exe[len(install) + 1:], src))
+        if missing:
+            msg = 'missing from %s: %s' % (src, ', '.join(missing))
+            if a.allow_missing: warn(msg)
+            else: die(msg + ' (--allow-missing to pack anyway)')
+        trees.append((install, src))
+    elif a.src: trees.append((r.get('also') or 'D:\\' + gid, os.path.abspath(os.path.expanduser(a.src))))
+    for x in r.all('also'):
+        if any(t[0].lower() == x.lower() for t in trees): continue
+        if own: die('this game also needs %s; pass it with --from' % x)
+        s = local(x)
+        if not s: die('missing ' + x)
+        trees.append((x, s))
+
+    # ---- disc
+    disc = None; want = r.get('disc', 'required' if g.get('disc') else 'none')
+    if a.disc: disc = Disc(a.disc)
+    elif not a.no_disc and want != 'none':
+        if not own and g.get('disc'): disc = Disc(find_disc(g.get('disc')))
+        elif want == 'required': die('this game needs its disc image: pass --disc <file.iso|.cue|.mds>')
+    if disc and r.get('disclabel') and disc.label.lower() != r.get('disclabel').lower():
+        warn('disc label is "%s", the recipe expects "%s"' % (disc.label, r.get('disclabel')))
+
+    # ---- registry
+    reg = Reg()
+    for k in r.all('regkey'): reg.key(k)
+    for v in r.all('reg'):
+        k, n, val = v.split('|', 2); reg.put(k, n, *parse_val(tmpl(val)))
+    extra = Reg()
+    if droot and os.path.isfile(os.path.join(droot, 'registry.tsv')):
+        mine = load_reg(os.path.join(droot, 'registry.tsv'))
+        if sum(max(1, len(v)) for _, v in mine.keys.values()) <= 500: extra.merge(mine)
+        else:   # a whole hive: take only this game's keys
+            wanted = list(reg.keys) + [rcanon(v.split('|')[0]).lower() for v in r.all('regask')]
+            for kl in wanted:
+                if kl in mine.keys:
+                    extra.key(mine.keys[kl][0])
+                    for n, t, d in mine.keys[kl][1].values():
+                        if not SYSTEM_KEYS.match(kl) or any(v.lower().startswith((kl + '|' + n + '|').lower()) for v in r.all('regask')):
+                            extra.put(kl, n, t, d)
+    for f in a.reg or []: extra.merge(load_reg(f))
+    sets = {}
+    for s in a.set or []:
+        if '=' not in s: die('--set takes NAME=VALUE')
+        n, v = s.split('=', 1); sets[n.lower()] = v
+    base = None
+    for v in r.all('regask'):
+        k, n, why = (v.split('|', 2) + [''])[:3]
+        if n.lower() in sets: reg.put(k, n, *parse_val(sets.pop(n.lower()))); continue
+        if extra.get(k, n): continue
+        if not own:
+            base = base or load_reg(os.path.join(DATA, 'registry.tsv'))
+            b = base.get(k, n)
+            if b: reg.put(k, *b); continue
+        msg = 'needs %s\\%s (%s): pass --set "%s=<value>"' % (k, n, why, n)
+        if a.allow_missing: warn(msg)
+        else: die(msg)
+    for n in sets: warn('--set %s matches nothing in the recipe' % n)
+    reg.merge(extra)
+
+    # ---- C: files
+    cdirs = [os.path.abspath(os.path.expanduser(d)) for d in a.deps or []]
+    if droot: cdirs.append(os.path.join(droot, 'C'))
+    if not own: cdirs.append(os.path.join(DATA, 'C'))
+    cfiles = []   # (windows path, source or bytes)
+    gen = {}
+    for v in r.all('ini'):
+        p, s, k, val = v.split('|', 3); gen.setdefault(p, {}).setdefault(s, []).append('%s=%s' % (k, tmpl(val)))
+    for p, secs in gen.items():
+        mine = ci(os.path.join(droot, 'C'), wsplit(p)[1]) if droot else None
+        if mine and p.lower() not in SHARED_INI: cfiles.append((p, mine)); continue
+        cfiles.append((p, ''.join('[%s]\r\n%s\r\n\r\n' % (s, '\r\n'.join(l)) for s, l in secs.items()).encode('cp1252', 'replace')))
+    for p in r.all('empty'): cfiles.append((p, b''))
+    for v in r.all('blob'):
+        p, h = v.split('|', 1); cfiles.append((p, bytes.fromhex(h)))
+    problems = []
+    def cfind(p):
+        for d in cdirs:
+            s = ci(d, wsplit(p)[1]) or ci(d, 'C/' + wsplit(p)[1])
+            if s: return s
+        return find_dep(p.rsplit('\\', 1)[-1], cdirs)
+    for p in r.all('file'):
+        s = cfind(p)
+        if s: cfiles.append((p, s))
+        else: problems.append('%s (a file the installer puts on C:)' % p)
+
+    # ---- system components
+    need = [(d, True) for d in r.all('dep')] + [(d, False) for d in r.all('optdep')]
+    if not os.path.exists(rpath) and trees:   # no recipe: follow static imports
+        exe = g.get('exe'); e = ci(trees[0][1], exe[len(trees[0][0]) + 1:])
+        if e: need += [(n, True) for n in pe_imports(open(e, 'rb').read()) if n not in BUILTIN and not ci(os.path.dirname(e), n)]
+    discidx = None; done = set(); skipped = []
+    while need:
+        d, required = need.pop(0)
+        target = dep_target(d); name = target.rsplit('\\', 1)[-1]
+        if target.lower() in done: continue
+        done.add(target.lower())
+        s = (cfind(target) if ':' in d else None) or find_dep(name, cdirs)
+        if not s and trees: s = find_dep(name, [trees[0][1]])
+        data = open(s, 'rb').read() if s else None
+        if data is None and disc:
+            if discidx is None:
+                discidx = {}
+                for p, loc in disc.walk(): discidx.setdefault(p.rsplit('/', 1)[-1].lower(), loc)
+            loc = discidx.get(name.lower())
+            if loc and loc[1] < 64 << 20:
+                data = disc.read(loc[0], 0, loc[1])
+                if name.lower().endswith('.dll') and data[:2] != b'MZ': data = None
+                else: print('took %s from the disc' % name)
+        if data is None:
+            what, sub = sysdep(name) or ('', '')
+            if required: problems.append(name + (' (%s%s)' % (what, '; substitute: ' + sub if sub else '') if what else ''))
+            else: skipped.append(name)
+            continue
+        cfiles.append((target, s or data))
+        for n in pe_imports(data):
+            if n in SYSDEPS and not (trees and ci(trees[0][1], n)): need.append((n, required))
+    if droot and os.path.realpath(droot) != os.path.realpath(DATA):   # whatever else the installer put there
+        for sub in ('WINDOWS/SYSTEM', 'WINDOWS/FONTS'):
+            d = ci(os.path.join(droot, 'C'), sub)
+            for n in sorted(os.listdir(d)) if d and os.path.isdir(d) else []:
+                t = 'C:\\' + sub.replace('/', '\\') + '\\' + n
+                if t.lower() not in done and n.lower() not in JUNK and os.path.isfile(os.path.join(d, n)): cfiles.append((t, os.path.join(d, n)))
+    if skipped: print('optional components not found, skipped: ' + ', '.join(skipped))
+    if problems:
+        msg = 'missing components:\n  ' + '\n  '.join(problems) + '\nSupply them with --deps <folder holding these files> (for example a copy of C:\\WINDOWS).'
+        if a.allow_missing: warn(msg)
+        else: die(msg)
+
+    # ---- game.ini
+    lines = ['id=' + gid, 'format=1']
+    last = {k: i for i, (k, _) in enumerate(g.pairs)}
+    for i, (k, v) in enumerate(g.pairs):
+        if k in ('disc', 'id', 'format') or (k not in ('reg', 'patch') and last[k] != i): continue
+        lines.append('%s=%s' % (k, v))
+    if disc: lines.append('disc=disc/' + disc.name)
+
+    if a.check:
+        print('%s: ok' % gid); return
+    out = os.path.abspath(os.path.expanduser(a.o or os.path.join(OUTDIR, gid + '.w98')))
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    tmp = out + '.part'
+    w = Writer(tmp)
+    try:
+        w.blob('game.ini', ('\n'.join(lines) + '\n').encode())
+        w.blob('registry.tsv', reg.tsv())
+        write_extras(w, a, gid)
+        for d in r.all('dir'): w.dir(arcname(d))
+        for p, s in cfiles:
+            if isinstance(s, bytes): w.blob(arcname(p), s)
+            elif os.path.isdir(s): w.tree(arcname(p), s)
+            else: w.file(arcname(p), s)
+        ex = [x.lower().replace('\\', '/') for x in r.all('exclude')]
+        for dst, s in trees: w.tree(arcname(dst), s, ex)
+        if disc: write_disc(w, disc)
+        w.close(); os.replace(tmp, out)
+    except BaseException:
+        try: w.close()
+        except Exception: pass
+        if os.path.exists(tmp): os.remove(tmp)
+        raise
+    print('%s: %d files, %s' % (out, w.n, human(os.path.getsize(out))))
+
+
+def info(path, verify):
+    try: z = zipfile.ZipFile(path)
+    except (OSError, zipfile.BadZipFile) as e: die('%s: %s' % (path, e))
+    names = {i.filename.lower(): i for i in z.infolist()}
+    ini = names.get('game.ini') or next((i for n, i in names.items() if n.count('/') == 1 and n.endswith('/game.ini')), None)
+    if not ini: die('no game.ini in ' + path)
+    pre = ini.filename[:-8]
+    print(z.read(ini).decode('utf-8', 'replace').rstrip())
+    groups = {}
+    for i in z.infolist():
+        if i.is_dir(): continue
+        k = i.filename[len(pre):].split('/')[0]
+        c = groups.setdefault(k, [0, 0, 0]); c[0] += 1; c[1] += i.file_size; c[2] += i.compress_type != 0
+    print()
+    for k, (n, s, d) in groups.items(): print('%-14s %6d files %10s  (%d deflated)' % (k, n, human(s), d))
+    r = names.get((pre + 'registry.tsv').lower())
+    if r: print('registry: %d entries' % len(z.read(r).splitlines()))
+    for i in z.infolist():
+        n = i.filename[len(pre):]
+        if n.upper().startswith('C/') and not i.is_dir(): print('  ' + n)
+    if verify:
+        bad = z.testzip()
+        if bad: die('corrupt entry: ' + bad)
+        print('all entries verified')
+
+
+def main():
+    ap = argparse.ArgumentParser(prog='tools/pack', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('id', nargs='?')
+    ap.add_argument('-o', help='output file (default build/packages/<id>.w98)')
+    ap.add_argument('--from', dest='src', metavar='DIR', help='your installed copy of the game')
+    ap.add_argument('--disc', metavar='IMAGE', help='disc image (.iso, .cue, .mds)')
+    ap.add_argument('--no-disc', action='store_true', help='leave the disc out')
+    ap.add_argument('--deps', action='append', metavar='DIR', help='folder with Windows components (msvcrt.dll, codecs, ...) or a copy of C:')
+    ap.add_argument('--reg', action='append', metavar='FILE', help='extra registry entries (.reg or .tsv)')
+    ap.add_argument('--set', action='append', metavar='NAME=VALUE', help='supply a value the recipe asks for; for DOS games, a game.ini setting such as cycles=8000')
+    ap.add_argument('--user', default='Player', help='player name for templated values')
+    ap.add_argument('--cover'); ap.add_argument('--shot')
+    ap.add_argument('--exe', help='executable inside --from, for a game without a recipe')
+    ap.add_argument('--dos', action='store_true', help='package a DOS game (implied by --run or a known DOS id)')
+    ap.add_argument('--run', action='append', metavar='CMD', help="DOS command that starts the game; repeat or join with '|'")
+    ap.add_argument('--title')
+    ap.add_argument('--recipe-file', metavar='FILE')
+    ap.add_argument('--allow-missing', action='store_true')
+    ap.add_argument('--check', action='store_true', help='only check that everything needed is present')
+    ap.add_argument('--own', action='store_true', help='use nothing from the local install (implied by --from)')
+    ap.add_argument('--info', metavar='FILE'); ap.add_argument('--verify', action='store_true')
+    ap.add_argument('--list', action='store_true')
+    ap.add_argument('--trace', action='store_true', help='run the game and record its dependencies')
+    ap.add_argument('--recipe', action='store_true', help='generate recipes/<id>.ini from the trace')
+    ap.add_argument('--force', action='store_true', help='overwrite an existing recipe')
+    ap.add_argument('--fresh', metavar='DIR', help='with --recipe: a fresh install; only files present there become required')
+    ap.add_argument('--data', metavar='DIR', help='with --trace/--recipe: data folder (D/, C/, registry.tsv) to trace instead of data/')
+    a = ap.parse_args()
+    if a.info: return info(a.info, a.verify)
+    if a.list:
+        for f in sorted(glob.glob(os.path.join(RECIPES, '*.ini'))):
+            r = KV(read_kv(f)); print('%-12s %-34s %s' % (os.path.basename(f)[:-4], r.get('title'), ' '.join(r.all('dep'))))
+        for gid, g in dos_games().items():
+            print('%-16s %-34s DOS%s' % (gid, g.get('title'), ', needs disc' if g.get('doscd') else ''))
+        return
+    if not a.id: ap.print_help(); sys.exit(1)
+    if a.trace or a.recipe:
+        if a.id in NO_RECIPE: die('%s cannot be packaged: %s' % (a.id, NO_RECIPE[a.id]))
+        if not os.path.exists(os.path.join(GAMES, a.id + '.ini')): die('no games/%s.ini' % a.id)
+        if a.id in dos_games(): die('DOS games need no trace or recipe; `tools/pack %s` packs the whole game folder' % a.id)
+        global DATA, TRACE_DISC
+        if a.data: DATA = os.path.abspath(os.path.expanduser(a.data))
+        if a.disc: TRACE_DISC = os.path.abspath(os.path.expanduser(a.disc))
+        t = os.path.join(DEPS, a.id + '.tsv')
+        if a.trace or not os.path.exists(t): print(trace(a.id))
+        if a.recipe:
+            p = a.o or os.path.join(RECIPES, a.id + '.ini')
+            if os.path.exists(p) and not a.force: die(p + ' exists (--force to overwrite)')
+            os.makedirs(os.path.dirname(os.path.abspath(p)), exist_ok=True)
+            text = make_recipe(a.id, t, fresh=a.fresh)
+            open(p, 'w').write(text); print('wrote ' + p)
+        return
+    build(a)
+
+if __name__ == '__main__':
+    try: main()
+    except KeyboardInterrupt: sys.exit(130)

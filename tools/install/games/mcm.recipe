@@ -1,0 +1,19 @@
+# Motocross Madness - recipe for tools/install/install
+dir MCM
+exe mcm.exe
+need GAME/MCM.EXE
+copy GAME
+copy LANG/USA |  | !lang/usa/eula.exe
+mkdir ui/profile
+copy DIRECTX/D3DRM*.DLL | C:/WINDOWS/SYSTEM/
+copy SYSTEM/INDEO43/IR41_32.AX | C:/WINDOWS/SYSTEM/ir41_32.dll
+reg HKLM\Software\Microsoft\Microsoft Games\Motocross Madness | 1.0 | e:\
+reg HKLM\Software\Microsoft\Microsoft Games\Motocross Madness\1.0 | InstalledFrom | e:\
+reg HKLM\Software\Microsoft\Microsoft Games\Motocross Madness\1.0 | HardDriveRootPath | {dir}
+reg HKLM\Software\Microsoft\Microsoft Games\Motocross Madness\1.0 | InstallType | Full
+reg HKLM\Software\Microsoft\Microsoft Games\Motocross Madness\1.0 | version | 1.0
+reg HKLM\Software\Microsoft\Microsoft Games\Motocross Madness\1.0 | Launched | 1
+reg HKLM\Software\Microsoft\Microsoft Games\Motocross Madness\1.0 | Path | {dir}
+reg HKLM\Software\Microsoft\Microsoft Games\Motocross Madness\1.0 | VersionType | RetailVersion
+reg HKLM\Software\Microsoft\Microsoft Games\Motocross Madness\1.0 | InstalledGroup | 15
+reg HKLM\Software\Microsoft\Microsoft Games\Motocross Madness\1.0 | LangID | dword:9

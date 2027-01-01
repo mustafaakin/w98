@@ -1,0 +1,11 @@
+# Skip the intro, start a game and run right.
+waitfor file disneyi timeout=30
+wait 1
+repeat key d 200 until file mintro every=1.5 timeout=40
+wait 2
+repeat key d 200 until file isl3 every=2 timeout=40
+wait 2
+repeat key d 200 until file level02 every=2 timeout=40
+wait 3
+down right; wait 1.5; key s 400; wait 0.5; up right; key d 150; wait 0.5
+fps; wait 4; fps; shot coldshadow

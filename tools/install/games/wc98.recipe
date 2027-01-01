@@ -1,0 +1,27 @@
+# World Cup 98 - recipe for tools/install/install
+dir WC98
+exe fifawc.exe
+need FIFAWC.EXE
+copy FIFAWC.EXE
+copy EACSND.DLL
+copy FIFAWC98.ICO
+copy AUDIO/ANTH | AUDIO/ANTH
+copy AUDIO/CHNT | AUDIO/CHNT
+copy AUDIO/CRWD | AUDIO/CRWD
+copy AUDIO/PHRS | AUDIO/PHRS
+copy AUDIO/PLRS | AUDIO/PLRS
+copy AUDIO/SFXS | AUDIO/SFXS
+copy AUDIO/TEAM | AUDIO/TEAM
+copy COMM | COMM
+copy COMMON | COMMON
+copy THRASH | THRASH
+copy FE/PACK/FEFONTS.BIG | FE/PACK/
+copy? SETUP/ENGLISH/readme.txt
+mkdir user
+reg HKLM\Software\EA SPORTS\World Cup 98 | DisplayName | World Cup 98
+reg HKLM\Software\EA SPORTS\World Cup 98 | Language | english
+reg HKLM\Software\EA SPORTS\World Cup 98 | CD Drive | E
+reg HKLM\Software\EA SPORTS\World Cup 98 | D3D Device | dword:0
+reg HKLM\Software\EA SPORTS\World Cup 98 | Triple Buffer | dword:0
+reg HKLM\Software\EA SPORTS\World Cup 98\1.0 | DisplayName | World Cup 98
+reg HKLM\Software\EA SPORTS\World Cup 98\1.0 | Language | dword:1

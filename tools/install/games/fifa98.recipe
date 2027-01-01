@@ -1,0 +1,23 @@
+# FIFA: Road to World Cup 98 - recipe for tools/install/install
+dir FIFA98
+exe fifartwc.exe
+need FIFARTWC.EXE
+copy FIFARTWC.EXE
+copy EACSND.DLL
+copy FIFA98.ICO
+copy AUDIO/CHNT | AUDIO/CHNT
+copy AUDIO/CRWD | AUDIO/CRWD
+copy AUDIO/PHRS | AUDIO/PHRS
+copy AUDIO/SFXS | AUDIO/SFXS
+copy COMM | COMM
+copy COMMON | COMMON
+copy FEPACK | FEPACK
+copy INGAME | INGAME
+copy? SETUP/ENGLISH/readme.txt
+mkdir user
+# language 1 (English), CD drive 5 (E:)
+hex install.dat | 0105
+reg HKLM\Software\EA SPORTS\FIFA RTWC 98 | DisplayName | FIFA RTWC 98
+reg HKLM\Software\EA SPORTS\FIFA RTWC 98 | 3D Card | None
+reg HKLM\Software\EA SPORTS\FIFA RTWC 98\1.0 | DisplayName | FIFA RTWC 98
+reg HKLM\Software\EA SPORTS\FIFA RTWC 98\1.0 | Language | dword:1

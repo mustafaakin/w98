@@ -1,0 +1,9 @@
+# Championship, default driver, the cheap race in Memphis, skip the betting and drive.
+waitfor file tottab.dat timeout=30
+wait 8
+key enter 150; wait 4; key enter 150; wait 5
+move 199 130; wait 1.5
+click 199 130 250; wait 12
+repeat click 195 188 300 until color 0 90 320 10 de5414 50 every=2.5 timeout=60
+wait 6
+down up; fps; wait 3; fps; shot dos-lambo; up up

@@ -1,0 +1,8 @@
+# Skip the intro logos, start L.A. Meltdown and fire a few shots on the rooftop.
+waitfor file grabbag.mid timeout=60
+wait 2
+key esc; wait 1.5; key esc; wait 2.5
+repeat key enter 150 until file stalker.mid every=1.5 timeout=30
+wait 6
+key left 300; key ctrl; wait 0.6; key ctrl; wait 0.6
+fps; wait 4; fps; shot dos-duke3dsw

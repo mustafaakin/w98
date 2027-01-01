@@ -1,0 +1,16 @@
+# Worms World Party - recipe for tools/install/install
+dir WormsWP
+exe wwp.exe
+need installer/data1.hdr
+need DATA/Resource/ENGLISH/wwpEnglish.exe
+unpack is | installer/data1.cab | Program Executable Files
+copy @is/Program_Executable_Files
+copy DATA/Resource/ENGLISH |  | !**/wwpenglish.exe | !**/nomouse.*
+copy DATA/Resource/ENGLISH/wwpEnglish.exe | wwp.exe
+copy DATA/User/Speech/English | User/Speech
+mkdir User/Schemes
+mkdir User/SavedLevels
+mkdir User/Fanfare
+mkdir User/Support
+reg HKLM\Software\Team17 Software Ltd\Worms World Party | PATH | {dir}
+runtime riched32.dll | rich text controls (optional)

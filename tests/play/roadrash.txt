@@ -1,0 +1,14 @@
+# Skip the intro and credits, Thrash Mode on The City, then ride.
+waitfor file intro.avi timeout=60
+wait 2
+repeat esc until file audio/music/ every=2 timeout=40
+wait 2.5
+click 320 240; wait 2
+repeat enter until file postcard.rri every=3 timeout=30
+wait 2
+repeat enter until file video/start every=3 timeout=30
+wait 2
+repeat esc until file global.rsc every=2 timeout=40
+waitfor idle 2 timeout=40 soft
+wait 3
+down up; fps; wait 4; fps; shot roadrash

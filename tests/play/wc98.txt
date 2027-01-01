@@ -1,0 +1,25 @@
+# Skip the intro, start a friendly and kick off.
+waitfor file int_easp.dct timeout=60
+wait 1.5
+repeat esc until file titlengl.pak every=1.5 timeout=40
+wait 1.5
+repeat esc until file feflow06.pak every=2 timeout=40
+wait 2.5
+repeat click 310 200 until file feflow07.pak every=3 timeout=30
+wait 2.5
+repeat click 605 348 until file feflow08.pak every=3 timeout=30
+wait 2.5
+repeat click 605 348 until file feflow09.pak every=3 timeout=30
+wait 2.5
+key right; wait 1
+click 605 348
+waitfor file video/fl timeout=40
+wait 3
+repeat esc until file feflow16.pak every=2 timeout=40
+waitfor idle 3 timeout=60 soft
+# The pre-match presentation runs for about 15 s. The game's presentation state at 0x59a9f0 returns to 0 at kick-off.
+waitfor !mem 59a9f0 00000000 timeout=20 soft
+waitfor mem 59a9f0 00000000 timeout=90
+waitfor visible timeout=10
+wait 1.5; key s; wait 1
+down right; fps; wait 4; fps; shot wc98; up right

@@ -1,0 +1,16 @@
+# Skip the intro, create a profile and start a supercross race.
+waitfor file rainbow.avi timeout=90
+wait 2
+repeat esc until color 480 380 100 60 b10f0f 40 every=2 timeout=60
+wait 1.5
+type rider; wait 0.5; key enter
+waitfor file rider.prf timeout=30
+wait 2
+move 445 48; wait 0.5; click 445 48; waitfor file single.dat timeout=30; wait 2
+move 570 300; wait 0.5; click 570 300; waitfor file event.dat timeout=30; wait 2
+move 345 440; wait 0.5; click 345 440; waitfor file dialog05.dat timeout=30; wait 2
+click 345 440; waitfor file dialog08.dat timeout=30; wait 2
+click 345 440; waitfor file loading.dat timeout=30
+waitfor idle 3 timeout=60 soft
+wait 10
+down up; fps; wait 4; fps; shot mcm; up up

@@ -1,0 +1,14 @@
+# Skip the intro, accept the default name, start a single race and ride.
+waitfor file data/sfx.bkf timeout=60
+wait 5
+repeat esc until file design.bkf every=4 timeout=40
+wait 3; key enter 250; wait 4; key enter 250; wait 3
+move 150 280; wait 0.5; click 150 280; wait 3
+move 320 270; wait 0.5
+repeat click 320 270 until file ile01.bkf every=4 timeout=30
+wait 3
+repeat key enter 250 until file motospd.bpt every=4 timeout=30
+wait 3
+repeat key enter 250 until file .trk every=6 timeout=40
+wait 10
+down up; fps; wait 4; fps; shot motoracer; up up

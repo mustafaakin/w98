@@ -1,0 +1,10 @@
+# Skip the intro, start an easy game, then walk around the trees into the first level.
+wait 5
+repeat key enter 200 until color 0 90 16 20 f7a2a2 40 every=3 timeout=40
+wait 2; key enter 200; wait 3
+repeat key enter 200 until color 0 90 16 20 188c18 50 every=4 timeout=30
+wait 2
+key right 800; key down 2500; key right 3500; key up+right 3000; key up 2000; key up+left 2000; key up 1500
+key ctrl 200; wait 4
+key left 1000; key ctrl 400; key space 200; wait 0.5
+fps; wait 4; fps; shot dos-keen4

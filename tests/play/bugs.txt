@@ -1,0 +1,21 @@
+# Skip the intro, start a new game in slot 1, enter Nowhere and run around.
+waitfor file screen1.bze timeout=60
+wait 5
+repeat key enter 250 until file title.bze every=6 timeout=60
+wait 1.5
+repeat key enter 250 until color 300 90 400 60 79732c 30 every=4 timeout=60
+wait 6
+repeat key enter 250 until file savedata.dat every=5 timeout=40
+wait 4
+key right 250; wait 1; key enter 250; wait 2; key enter 250; wait 2
+repeat key enter 250 until file ccintro.bze every=5 timeout=40
+wait 5
+repeat key enter 250 until file ls01.bze every=5 timeout=40
+wait 7
+repeat key enter 250 until file ccmerlin.bze every=10 timeout=60
+wait 4
+repeat key enter 250 until file /merlin.bze every=5 timeout=40
+wait 7
+key enter 250; wait 8; key enter 250; wait 6
+down up; wait 2; up up; key d 300; wait 1
+down left; fps; wait 1; up left; down right; wait 1; up right; down up; wait 2; fps; shot bugs; up up

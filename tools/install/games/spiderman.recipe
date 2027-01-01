@@ -1,0 +1,13 @@
+# Spider-Man - recipe for tools/install/install
+dir Spiderman
+exe SpideyPC.exe
+need Setup/SpideyPC.exe
+copy Setup/SpideyPC.exe
+copy Setup/binkw32.dll
+copy Setup/data.pkr
+copy Setup/media.pkr
+copy Setup/texture.dat
+copy? Setup/Spider-Man Setup.exe
+copy? Setup/SpideyPC.ico
+copy? Docs | Docs
+mkdir save

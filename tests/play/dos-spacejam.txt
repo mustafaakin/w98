@@ -1,0 +1,18 @@
+# timeout=300
+# Skip the intro, pick a team and play through the trophy room into the match.
+wait 4
+repeat key esc 150 until file fluff.ids every=2 timeout=60
+wait 3
+repeat key enter 150 until file mnubg129 every=2 timeout=30
+wait 2
+key left 150; wait 1
+repeat key enter 150 until file pselect every=2 timeout=30
+wait 3
+repeat key enter 150 until file trophyrm every=1.5 timeout=60
+wait 4
+key enter 150; wait 1
+down right; wait 0.8; up right; down up; wait 0.8; up up
+waitfor file game.snd timeout=150
+wait 6
+key left 800; key rctrl 200; wait 0.5
+fps; wait 4; fps; shot dos-spacejam

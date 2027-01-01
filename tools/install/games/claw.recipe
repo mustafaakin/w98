@@ -1,0 +1,7 @@
+# Captain Claw - recipe for tools/install/install
+dir Claw
+exe CLAW.EXE
+need CLAW/CLAW.EXE
+copy CLAW
+copy DATA
+reg HKLM\Software\Monolith Productions\Claw\1.0 | WorkingDirectory | {dir}

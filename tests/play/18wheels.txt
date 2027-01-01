@@ -1,0 +1,9 @@
+# The launcher accepts itself. Pick Midwest, fill in the company form, start the engine and drive.
+waitfor output sky_midwest/world.sc timeout=120
+wait 16
+rmove -2000 0; wait 0.2; rmove 0 -2000; wait 0.2; rmove 130 0; wait 0.2; rmove 0 138; wait 0.3; mdown 0; wait 0.2; mup 0; waitfor output entity_found timeout=120; wait 6; waitfor color 200 150 200 100 517049 30 timeout=60; wait 4
+rmove -2000 0; wait 0.2; rmove 0 -2000; wait 0.2; rmove 380 0; wait 0.2; rmove 0 167; wait 0.3; mdown 0; wait 0.2; mup 0; wait 1; type acme; wait 0.5
+rmove -2000 0; wait 0.2; rmove 0 -2000; wait 0.2; rmove 380 0; wait 0.2; rmove 0 190; wait 0.3; mdown 0; wait 0.2; mup 0; wait 1; type bob; wait 0.5
+rmove -2000 0; wait 0.2; rmove 0 -2000; wait 0.2; rmove 322 0; wait 0.2; rmove 0 361; wait 0.3; mdown 0; wait 0.2; mup 0; waitfor !color 200 150 200 100 517049 20 timeout=30; wait 2
+key e; wait 2; key a; wait 0.5
+down up; wait 6; fps; wait 4; fps; shot 18wheels; up up

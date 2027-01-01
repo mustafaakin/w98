@@ -1,0 +1,56 @@
+# Need for Speed III: Hot Pursuit - recipe for tools/install/install
+# Everything is copied locally, so install.win points every path at the install folder.
+dir NFS3
+exe nfs3.exe
+need nfs3.exe
+copy nfs3.exe
+copy *.dll
+copy nfs3.ico
+copy fedata | fedata
+copy gamedata | gamedata
+# Present only on discs that carry the Modern Patch.
+copy? drivers | drivers
+copy? nfs3.ini
+copy? setup/3dsetup | 3dSetup
+copy? setup/english/readme.txt
+copy? setup/english/eahelp.hlp
+mkdir fedata/save
+mkdir fedata/speeds
+write install.win
+english
+local
+.\GameData\
+.\GameData\Tracks\
+.\GameData\Tracks\Tutor\
+.\GameData\CarModel\
+.\GameData\Render\pc\
+.\GameData\DashHud\
+.\GameData\Audio\pc\
+.\GameData\Audio\SFX\
+.\GameData\Audio\Speech\English\
+.\GameData\Audio\Speech\German\
+.\GameData\Audio\Speech\French\
+.\GameData\Audio\Speech\Spanish\
+.\GameData\Audio\Speech\Italian\
+.\FeData\art\
+.\FeData\text\
+.\FeData\text\
+.\FeData\save\
+.\FeData\stats\
+.\FeData\config\
+.\FeData\audio\
+.\FeData\Art\Slides\
+.\FeData\Art\Track\
+.\FeData\Art\Showcase\
+.\FeData\movies\
+.\FeData\stats\prh\
+end
+reg HKLM\Software\Electronic Arts\Need For Speed III | DisplayName | Need For Speed III
+reg HKLM\Software\Electronic Arts\Need For Speed III | InstallPath | {dir}
+reg HKLM\Software\Electronic Arts\Need For Speed III | Version | 1.0
+reg HKLM\Software\Electronic Arts\Need For Speed III | Language | dword:1033
+reg HKLM\Software\Electronic Arts\Need For Speed III | D3D Device | dword:0
+reg HKLM\Software\Electronic Arts\Need For Speed III | Triple Buffer | dword:0
+reg HKLM\Software\Electronic Arts\Need For Speed III\1.0 | DisplayName | Need For Speed III
+reg HKLM\Software\Electronic Arts\Need For Speed III\1.0 | Language | dword:1
+reg HKLM\Software\Electronic Arts\Need For Speed III\1.0 | Version | dword:1

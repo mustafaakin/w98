@@ -1,0 +1,413 @@
+#!/usr/bin/env python3
+"""Build a w98 data folder for one game from its disc image, without running Windows.
+
+    tools/install/install <id> <disc image> [-o OUT] [--runtime DIR] [--force]
+    tools/install/install --list
+    tools/install/install reg2tsv <export.reg> >> OUT/registry.tsv
+
+OUT (default ./<id>-data) gets D/<GameDir>/, C/WINDOWS/ and registry.tsv, the layout
+`w98 --data OUT` expects. Each game's steps are in tools/install/games/<id>.recipe.
+
+Recipe commands (one per line, '#' comments, arguments separated by ' | '):
+  dir      <folder under D:\\>
+  exe      <path of the executable inside that folder>     checked at the end
+  need     <disc path>                                     fail early on a different edition
+  copy     <src> [| <dst>] [| !<glob> ...]                 file, folder or glob; '*' stays in one folder
+  copy?    ...                                             same, but a missing source is fine
+  unpack   <kind> | <src> [| <group or member> ...]        unpack into @<kind>/ for later copies
+           kinds: is (unshield), is3, cab (cabextract), qt2, beetle, inno3 (members = names)
+  mkdir    <dst>
+  write    <dst>   ... lines ...   end                     text file with CRLF line ends
+  hex      <dst> | <hex bytes>
+  ini      <dst> | <section> | <key> | <value>
+  sub      <dst> | <regex> | <replacement>
+  reg      <key> [| <name> | <value>]                      value: text, dword:N or hex:BYTES
+  runtime  <dll> | <why>                                   Windows DLL the disc does not carry
+Sources are disc paths, or @<kind>/<path> after an unpack. Destinations are relative to the
+game folder, or start with C:/ for the C: drive. {dir} expands to D:\\<folder>.
+"""
+import argparse, fnmatch, glob, os, re, shutil, struct, subprocess, sys, tempfile
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
+sys.dont_write_bytecode = True
+import disc, formats, is3  # noqa: E402
+
+RECIPES = os.path.join(HERE, 'games')
+
+
+class Fail(Exception):
+    pass
+
+
+class Tree:
+    """A host folder with the same read interface as disc.Disc."""
+    def __init__(self, root):
+        self.root, self.files, self.dirs, self.label = root, {}, {}, ''
+        for dp, dn, fn in os.walk(root):
+            rel = os.path.relpath(dp, root).replace(os.sep, '/')
+            pre = '' if rel == '.' else rel + '/'
+            for d in dn:
+                self.dirs[(pre + d).lower()] = pre + d
+            for f in fn:
+                p = pre + f
+                self.files[p.lower()] = (p, os.path.join(dp, f), os.path.getsize(os.path.join(dp, f)))
+
+    def get(self, k):
+        with open(self.files[k.lower()][1], 'rb') as f:
+            return f.read()
+
+    def extract(self, k, dst):
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(self.files[k.lower()][1], dst)
+
+
+def glob_re(pat):
+    out = ''
+    for part in re.split(r'(\*\*|\*|\?)', pat.lower()):
+        out += {'**': '.*', '*': '[^/]*', '?': '[^/]'}.get(part, re.escape(part))
+    return re.compile(out + '$')
+
+
+def reg_row(key, name='', val=None):
+    if val is None:
+        return f'{key}\t\t0\t'
+    if val.startswith('dword:'):
+        return f'{key}\t{name}\t4\t' + struct.pack('<I', int(val[6:], 0) & 0xffffffff).hex()
+    if val.startswith('hex:'):
+        return f'{key}\t{name}\t3\t' + bytes.fromhex(val[4:].replace(',', '')).hex()
+    return f'{key}\t{name}\t1\t' + (val.encode('cp1252') + b'\0').hex()
+
+
+def reg2tsv(path):
+    """Convert a .reg export (REGEDIT4 or version 5) to registry.tsv rows."""
+    raw = open(path, 'rb').read()
+    text = raw.decode('utf-16') if raw[:2] in (b'\xff\xfe', b'\xfe\xff') else raw.decode('cp1252', 'replace')
+    text = re.sub(r'\\\r?\n\s*', '', text)
+    roots = {'HKEY_LOCAL_MACHINE': 'HKLM', 'HKEY_CURRENT_USER': 'HKCU', 'HKEY_USERS': 'HKU',
+             'HKEY_CLASSES_ROOT': 'HKLM\\Software\\CLASSES', 'HKEY_CURRENT_CONFIG': 'HKCC'}
+    unq = lambda s: re.sub(r'\\(.)', r'\1', s)
+    key = None
+    for line in text.splitlines():
+        line = line.strip()
+        m = re.match(r'^\[([^-\]].*)\]$', line)
+        if m:
+            root, _, rest = m.group(1).partition('\\')
+            key = roots.get(root.upper(), root) + ('\\' + rest if rest else '')
+            key = re.sub(r'(?i)\\WOW6432Node\\', '\\\\', key)
+            print(reg_row(key))
+            continue
+        m = re.match(r'^(@|"((?:[^"\\]|\\.)*)")=(.*)$', line)
+        if not m or key is None:
+            continue
+        name, v = unq(m.group(2) or ''), m.group(3)
+        if v.startswith('"'):
+            print(f'{key}\t{name}\t1\t' + (unq(v[1:-1]).encode('cp1252', 'replace') + b'\0').hex())
+        elif v.lower().startswith('dword:'):
+            print(f'{key}\t{name}\t4\t' + struct.pack('<I', int(v[6:], 16)).hex())
+        else:
+            m = re.match(r'hex(?:\(([0-9a-f]+)\))?:(.*)$', v, re.I)
+            if m:
+                t = int(m.group(1) or '3', 16)
+                data = bytes.fromhex(m.group(2).replace(',', ''))
+                if t in (2, 7) and raw[:2] == b'\xff\xfe':
+                    data = data.decode('utf-16le', 'replace').encode('cp1252', 'replace')
+                print(f'{key}\t{name}\t{t}\t{data.hex()}')
+
+
+def tool(*names):
+    for n in names:
+        if shutil.which(n):
+            return n
+    raise Fail(f'{names[0]} is required (brew install {names[-1] if names[0] == "7zz" else names[0]})')
+
+
+def ini_set(text, sec, key, val):
+    lines = text.replace('\r\n', '\n').split('\n')
+    if lines and lines[-1] == '':
+        lines.pop()
+    inside, at = False, None
+    for i, l in enumerate(lines):
+        s = l.strip()
+        if s.startswith('['):
+            inside = s[1:s.find(']')].strip().lower() == sec.lower()
+            if inside:
+                at = i + 1
+            continue
+        if inside and s:
+            at = i + 1
+            if '=' in s and s.split('=', 1)[0].strip().lower() == key.lower():
+                lines[i] = f'{key}={val}'
+                break
+    else:
+        if at is None:
+            lines += ['', f'[{sec}]']
+            at = len(lines)
+        lines.insert(at, f'{key}={val}')
+    return '\r\n'.join(lines) + '\r\n'
+
+
+def merge_ini(old, new):
+    sec = ''
+    for l in new.splitlines():
+        s = l.strip()
+        if s.startswith('['):
+            sec = s[1:s.find(']')]
+        elif '=' in s and sec:
+            k, v = s.split('=', 1)
+            old = ini_set(old, sec, k, v)
+    return old
+
+
+def parse(path):
+    cmds, lines, i = [], open(path, encoding='utf-8').read().split('\n'), 0
+    while i < len(lines):
+        l = lines[i].strip(); i += 1
+        if not l or l.startswith('#'):
+            continue
+        cmd, _, rest = l.partition(' ')
+        args = [a.strip() for a in re.split(r'(?:^| )\|(?: |$)', rest.strip())] if rest.strip() else []
+        if cmd == 'write':
+            body = []
+            while lines[i].strip() != 'end':
+                body.append(lines[i]); i += 1
+            i += 1
+            args.append('\r\n'.join(body) + '\r\n')
+        cmds.append((cmd, args))
+    return cmds
+
+
+class Installer:
+    def __init__(self, src, image, out, gdir, runtime):
+        self.src, self.image, self.out, self.runtime = src, image, out, runtime
+        self.gdir = gdir
+        self.game = os.path.join(out, 'D', gdir)
+        self.tmp = tempfile.mkdtemp(prefix='.unpack-', dir=out)
+        self.trees, self.reg, self.count, self.warn = {}, [], 0, []
+
+    def dst(self, p):
+        p = p.replace('\\', '/')
+        if p[:2].upper() == 'C:':
+            base, p = os.path.join(self.out, 'C'), p[2:]
+        else:
+            base = self.game
+        p = p.strip('/')
+        return os.path.join(base, formats.check(p)) if p else base
+
+    def source(self, p):
+        p = p.replace('\\', '/')
+        if p.startswith('@'):
+            kind, _, rest = p[1:].partition('/')
+            if kind not in self.trees:
+                raise Fail(f'nothing unpacked as @{kind}')
+            return self.trees[kind], rest.strip('/')
+        return self.src, p.strip('/')
+
+    def copy(self, args, optional=False):
+        excl = [glob_re(a[1:]) for a in args if a.startswith('!')]
+        args = [a for a in args if not a.startswith('!')]
+        tree, s = self.source(args[0])
+        d = args[1] if len(args) > 1 else ''
+        k = s.lower()
+        jobs = []
+        if k in tree.files:
+            name = os.path.basename(tree.files[k][0])
+            jobs.append((k, d + name if not d or d.endswith('/') else d))
+        elif '*' in k or '?' in k:
+            r = glob_re(k)
+            base = k[:k.index(next(c for c in k if c in '*?'))].rfind('/') + 1
+            jobs = [(f, os.path.join(d, tree.files[f][0][base:])) for f in tree.files if r.match(f)]
+        elif not k or k in tree.dirs:
+            pre = k + '/' if k else ''
+            jobs = [(f, os.path.join(d, tree.files[f][0][len(pre):])) for f in tree.files if f.startswith(pre)]
+            for sub, real in tree.dirs.items():
+                if sub.startswith(pre) and not any(e.match(sub) or e.match(sub + '/') for e in excl):
+                    os.makedirs(self.dst(os.path.join(d, real[len(pre):])), exist_ok=True)
+        if not jobs:
+            if optional:
+                return
+            raise Fail(f'{args[0]} not found; is this a different edition of the game?')
+        for f, to in jobs:
+            if any(e.match(f) for e in excl):
+                continue
+            tree.extract(f, self.dst(to))
+            self.count += 1
+
+    def unpack(self, kind, src, members):
+        tree, s = self.source(src)
+        work = tempfile.mkdtemp(dir=self.tmp)
+        stage, res = os.path.join(work, 'in'), os.path.join(work, 'out')
+        os.makedirs(stage); os.makedirs(res)
+        if kind != 'inno3' and s.lower() not in tree.files:
+            raise Fail(f'{src} not found; is this a different edition of the game?')
+        print(f'unpacking {src or os.path.basename(self.image)} ...', flush=True)
+
+        def fetch(k):
+            p = os.path.join(stage, os.path.basename(k).lower())
+            tree.extract(k, p)
+            return p
+        if kind == 'is':
+            folder, stem = os.path.dirname(s.lower()), re.sub(r'\d+\.(cab|hdr)$', '', os.path.basename(s.lower()))
+            for f in tree.files:
+                if os.path.dirname(f) == folder and re.fullmatch(re.escape(stem) + r'\d+\.(cab|hdr)', os.path.basename(f)):
+                    fetch(f)
+            cab = os.path.join(stage, os.path.basename(s.lower()))
+            for g in members or [None]:
+                cmd = [tool('unshield'), '-D', '1', '-d', res] + (['-g', g] if g else []) + ['x', cab]
+                r = subprocess.run(cmd, capture_output=True, text=True)
+                if r.returncode:
+                    raise Fail(f'unshield failed on {g or src}: {r.stderr.strip()[-300:]}')
+        elif kind == 'is3':
+            pats = [glob_re(m) for m in members]
+            is3.extract(tree.get(s), res, (lambda p: any(m.match(p.lower()) for m in pats)) if pats else None)
+        elif kind == 'cab':
+            cab = fetch(s)
+            if shutil.which('cabextract'):
+                for m in members or ['*']:
+                    subprocess.run(['cabextract', '-q', '-L', '-F', m, '-d', res, cab], check=True)
+            else:
+                subprocess.run([tool('7zz', '7z'), 'x', '-y', '-bso0', '-o' + res, '-r', cab, *members], check=True)
+        elif kind == 'qt2':
+            formats.quicktime2(tree.get(s), res)
+        elif kind == 'beetle':
+            formats.beetle(fetch(s), res)
+        elif kind == 'inno3':
+            formats.inno3(tree.get(s) if s else open(self.image, 'rb').read(), res, members)
+        else:
+            raise Fail('unknown archive kind ' + kind)
+        shutil.rmtree(stage)
+        self.trees[kind] = Tree(res)
+        if not self.trees[kind].files:
+            raise Fail(f'nothing extracted from {src}')
+
+    def put(self, p, data):
+        dst = self.dst(p)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, 'wb') as f:
+            f.write(data)
+
+    def text(self, p):
+        dst = self.dst(p)
+        return open(dst, 'rb').read().decode('latin-1') if os.path.exists(dst) else ''
+
+    def find_runtime(self, dll, why):
+        dst = f'C:/WINDOWS/SYSTEM/{dll}'
+        if os.path.exists(self.dst(dst)):
+            return
+        if self.runtime:
+            for dp, _, fn in os.walk(self.runtime):
+                for f in fn:
+                    if f.lower() == dll.lower():
+                        self.put(dst, open(os.path.join(dp, f), 'rb').read())
+                        return
+        self.warn.append(f'{dll} is needed for {why} and is not on this disc. '
+                         f'Copy it to {self.dst(dst)} or rerun with --runtime <folder>.')
+
+    def run(self, cmds):
+        win = 'D:\\' + self.gdir.replace('/', '\\')
+        for cmd, args in cmds:
+            args = [a.replace('{dir}', win) for a in args]
+            if cmd in ('dir', 'exe', 'need'):
+                continue
+            if cmd in ('copy', 'copy?'):
+                self.copy(args, cmd == 'copy?')
+            elif cmd == 'unpack':
+                self.unpack(args[0], args[1], args[2:])
+            elif cmd == 'mkdir':
+                os.makedirs(self.dst(args[0]), exist_ok=True)
+            elif cmd == 'write':
+                body = args[1]
+                if args[0][:2].upper() == 'C:' and self.text(args[0]):
+                    body = merge_ini(self.text(args[0]), body)
+                self.put(args[0], body.encode('cp1252'))
+            elif cmd == 'hex':
+                self.put(args[0], bytes.fromhex(args[1]))
+            elif cmd == 'ini':
+                self.put(args[0], ini_set(self.text(args[0]), *args[1:4]).encode('latin-1'))
+            elif cmd == 'sub':
+                self.put(args[0], re.sub(args[1], args[2], self.text(args[0]), flags=re.I | re.M).encode('latin-1'))
+            elif cmd == 'reg':
+                self.reg.append(reg_row(*args))
+            elif cmd == 'runtime':
+                self.find_runtime(*args)
+            else:
+                raise Fail('unknown recipe command ' + cmd)
+        if self.reg:
+            with open(os.path.join(self.out, 'registry.tsv'), 'a') as f:
+                f.write('\n'.join(self.reg) + '\n')
+
+
+def main():
+    if len(sys.argv) == 3 and sys.argv[1] == 'reg2tsv':
+        return reg2tsv(sys.argv[2])
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('id', nargs='?')
+    ap.add_argument('image', nargs='?', help='disc image (.iso .cue .mds .bin .img), mounted disc folder, or installer .exe')
+    ap.add_argument('-o', '--out')
+    ap.add_argument('--runtime', help='folder holding Windows runtime DLLs such as ir50_32.dll')
+    ap.add_argument('--force', action='store_true', help='replace an existing install of this game in OUT')
+    ap.add_argument('--list', action='store_true')
+    ap.add_argument('--recipe', metavar='FILE', help='use this recipe instead of tools/install/games/<id>.recipe')
+    ap.add_argument('--quiet', action='store_true', help='do not print the run and pack commands')
+    a = ap.parse_args()
+    ids = sorted(os.path.basename(p)[:-7] for p in glob.glob(os.path.join(RECIPES, '*.recipe')))
+    if a.list:
+        print('\n'.join(ids)); return
+    if not a.id or not a.image:
+        ap.print_help(); sys.exit(2)
+    if a.recipe and not os.path.isfile(a.recipe):
+        sys.exit(f'no recipe at {a.recipe}')
+    if not a.recipe and a.id not in ids:
+        sys.exit(f'no recipe for {a.id}; see docs/install/{a.id}.md')
+    cmds = parse(a.recipe or os.path.join(RECIPES, a.id + '.recipe'))
+    first = lambda c: next((x[0] for k, x in cmds if k == c), None)
+    image = os.path.abspath(a.image)
+    try:
+        if os.path.isdir(image):
+            src = Tree(image)
+        elif image.lower().endswith('.exe'):
+            src = Tree(os.devnull)  # empty tree; the .exe is read directly
+        else:
+            src = disc.Disc(image)
+    except (OSError, ValueError) as e:
+        sys.exit(f'cannot read {image}: {e}')
+    for c, x in cmds:
+        if c == 'need' and x[0].lower() not in src.files and x[0].lower() not in src.dirs:
+            sys.exit(f'{x[0]} is missing from this disc ({src.label or image}); see docs/install/{a.id}.md')
+    out = os.path.abspath(a.out or f'{a.id}-data')
+    if not first('dir'):
+        sys.exit('the recipe has no dir line')
+    gdir = first('dir').replace('\\', '/')
+    game = os.path.join(out, 'D', gdir)
+    if os.path.exists(game):
+        if not a.force:
+            sys.exit(f'{game} already exists (use --force to replace it)')
+        shutil.rmtree(game)
+    os.makedirs(game)
+    os.makedirs(os.path.join(out, 'C', 'WINDOWS', 'SYSTEM'), exist_ok=True)
+    inst = Installer(src, image, out, gdir, a.runtime)
+    try:
+        inst.run(cmds)
+        exe = first('exe')
+        if exe and not os.path.exists(inst.dst(exe)):
+            raise Fail(f'{exe} was not produced')
+    except (Fail, ValueError, OSError, subprocess.CalledProcessError, KeyboardInterrupt, TypeError, IndexError) as e:
+        shutil.rmtree(game, ignore_errors=True)
+        sys.exit(f'install failed: {e}')
+    finally:
+        shutil.rmtree(inst.tmp, ignore_errors=True)
+    for w in inst.warn:
+        print('warning:', w, file=sys.stderr)
+    print(f'installed {inst.count} files to {game}')
+    if a.quiet:
+        return
+    is_disc = not image.lower().endswith('.exe') and not os.path.isdir(image)
+    print(f'run:   build/w98 {a.id} --data "{out}"' + (f' --iso "{image}"' if is_disc else ''))
+    pack = f'tools/pack {a.id} --from "{game}"' + (f' --disc "{image}"' if is_disc else '')
+    if any(fn for _, _, fn in os.walk(os.path.join(out, 'C'))):
+        pack += f' --deps "{out}"'
+    print('pack:  ' + pack)
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,13 @@
+# Re-Volt - recipe for tools/install/install
+dir ReVolt
+exe revolt.exe
+need revolt
+copy revolt
+copy? SecuROM/revolt.exe
+mkdir times/Normal
+mkdir times/Mirror
+mkdir times/Reverse
+mkdir times/ReverseMirror
+reg HKLM\Software\Acclaim\Re-Volt\1.0 | Version | v1.00
+# Empty marker key that the original setup creates; the game will not start without it.
+reg HKLM\Software\zzzzzz

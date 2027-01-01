@@ -1,0 +1,15 @@
+# Arcade championship with the default car, then drive (X is gas, A changes view).
+waitfor file eventtbl.dat timeout=60
+wait 4
+repeat enter until file title_a.bg every=3 timeout=40
+wait 3
+repeat enter until file menu16/m_select.bmp every=8 timeout=40
+wait 2.5
+repeat enter until file aselect.wav every=4 timeout=30
+wait 3.5
+key enter; wait 4
+repeat enter until file d_start.bg every=5 timeout=40
+waitfor file scrobj/ timeout=60
+waitfor idle 2 timeout=40 soft
+wait 6
+key a; down x; wait 1; fps; wait 4; fps; shot segarally

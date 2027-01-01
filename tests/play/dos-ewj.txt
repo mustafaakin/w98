@@ -1,0 +1,6 @@
+# Skip the logos and start the game.
+waitfor file ewj.cfg timeout=30
+wait 3
+key enter; wait 2.5; key enter; wait 12
+key right 800; key space 200; wait 0.5
+fps; wait 4; fps; shot dos-ewj

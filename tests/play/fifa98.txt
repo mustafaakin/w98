@@ -1,0 +1,25 @@
+# Skip the intro, start a friendly and kick off.
+waitfor file int_easp.dct timeout=60
+wait 1.5
+repeat esc until file global/title.pak every=1.5 timeout=40
+wait 1.5
+repeat esc until file mainmenu.all every=2 timeout=40
+wait 2.5
+repeat click 120 78 until file matchsel.all every=3 timeout=30
+wait 2.5
+repeat click 545 140 until file fteamsel.all every=3 timeout=30
+wait 2.5
+repeat click 605 395 until file fcontrol.all every=3 timeout=30
+wait 3
+key right; wait 1
+repeat click 605 395 until file fstadium.all every=3 timeout=30
+wait 3
+click 605 395
+waitfor file video/std timeout=40
+wait 3
+repeat esc until file ingame/misc/ every=2 timeout=60
+waitfor idle 2 timeout=60 soft
+wait 1
+repeat enter until file igoption.all every=3 timeout=30
+wait 3; key s; wait 1
+down right; fps; wait 4; fps; shot fifa98; up right

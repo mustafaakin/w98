@@ -1,0 +1,28 @@
+# Lion King: Rafiki's tic-tac-toe. The pieces beside the board must be drawn, and dragging one onto the board must place it.
+# Passes when no line says FATAL or 'timed out'.
+# Run: build/w98 lionking --headless --saves /tmp/lkt --shots /tmp/lkt --timeout 150 --script @tests/extra/lionking-tictactoe.txt
+waitfor file intro.avi timeout=60
+wait 2
+repeat click 320 240 until file greendot.avi every=3 timeout=40
+wait 2
+type Nala; wait 0.5
+repeat click 560 400 until file diffact.avi every=3 timeout=30
+wait 2
+click 80 80; wait 1
+repeat click 560 400 until file mapwsnd.avi every=3 timeout=30
+wait 2
+repeat click 280 230 until file lobby2.avi every=4 timeout=30
+wait 1.5
+repeat click 250 400 until file xrab003.bmp every=4 timeout=30
+wait 3
+repeat click 245 260 until file xrav009g.wav every=4 timeout=30
+wait 1; forget
+waitfor file rafiki.inf timeout=60
+wait 1
+waitfor color 62 179 16 16 158683 50 timeout=10
+move 70 187; wait 0.3; mdown 0; wait 0.3
+move 150 220; wait 0.3; move 287 277; wait 0.3; mup 0
+wait 3
+waitfor color 279 269 16 16 158683 50 timeout=10
+shot lionking-tictactoe
+quit

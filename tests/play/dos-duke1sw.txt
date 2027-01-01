@@ -1,0 +1,9 @@
+# Open the menu, start a new game, walk right and fire.
+waitfor file speed.dn1 timeout=30
+wait 2
+key enter 150; wait 1.5
+repeat key s 150 until file worldal1.dn1 every=1.5 timeout=20
+waitfor file savedt.dn1 timeout=10
+wait 2; key enter 150; wait 1.5
+key right 1200; key alt 150; wait 0.3; key alt 150; key ctrl 300; wait 0.5
+fps; wait 4; fps; shot dos-duke1sw

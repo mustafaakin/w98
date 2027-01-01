@@ -1,0 +1,14 @@
+# Skip the logos, start a new game on Normal and skip the opening cutscenes.
+waitfor file media.pkr timeout=60
+wait 3
+repeat esc until color 0 190 140 120 e87c58 40 every=2 timeout=90
+wait 4
+repeat enter until !mode 640x480 every=4 timeout=90
+wait 8
+key esc; wait 4; key enter; wait 3; key enter; wait 3; key enter; wait 3; key enter; wait 3
+key esc; wait 3; key enter; wait 3; key enter; wait 3; key enter; wait 3; key enter; wait 3; key enter; wait 3
+# Cutscenes are letterboxed. Keep skipping if one is still showing.
+repeat key enter,key enter,key esc,key enter until !color 40 940 1200 60 000000 12 every=8 timeout=90
+wait 1
+key c; wait 0.5; key x; wait 0.5; key z; wait 1;
+fps; wait 4; fps; shot spiderman

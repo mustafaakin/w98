@@ -1,0 +1,32 @@
+# Caesar III - recipe for tools/install/install
+dir SIERRA/Caesar3
+exe c3.exe
+need data1.cab
+need Soundfx
+unpack is | data1.cab | Exe
+copy @is/Exe
+copy Soundfx | wavs
+copy 555 | 555
+copy SMK | SMK
+copy wavs | wavs
+copy? Readme.txt
+copy? Sierra.inf
+write Caesar3.ini
+[Config]
+RAM=128
+CDDrive=E
+end
+write C:/WINDOWS/SIERRA.INI
+[Config]
+Language=English
+
+[Sierra]
+SierraDir=D:\SIERRA
+
+[Caesar3]
+InstallPath={dir}
+end
+reg HKLM\Software\Sierra OnLine\Setup\Caesar3 | Directory | {dir}
+reg HKLM\Software\Sierra OnLine\Setup\Caesar3 | Full Name | Caesar 3
+reg HKLM\Software\Sierra OnLine\Setup\Caesar3 | CDPath | E:\
+reg HKLM\Software\Sierra OnLine\Setup\Caesar3 | Special | dword:0

@@ -1,0 +1,8 @@
+# Open the menu, start a normal game and enter the first level.
+wait 6
+key enter 200; wait 2.5
+key enter 200; wait 5
+key left 400; key up 300; key left 800; key up 600
+key ctrl 200; wait 4
+key left 1000; key ctrl 400; key alt 200; wait 0.5
+fps; wait 4; fps; shot dos-keendreams

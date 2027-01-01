@@ -1,0 +1,19 @@
+# timeout=180
+# Skip the intro, accept the default exhibition match and kick off.
+waitfor file title.lbm timeout=60
+wait 3
+repeat key enter 150 until file fe.pal every=2 timeout=30
+wait 3
+repeat key enter 150 until file eaback2.lbm every=2 timeout=20
+wait 3
+key left; wait 0.5; key space; wait 1
+repeat key enter 150 until file barr.spr every=2 timeout=20
+wait 5
+repeat key enter 150 until file fec1.lbm every=2 timeout=40
+wait 5
+repeat key enter 150 until file shapes.spr every=2 timeout=30
+waitfor file grass.pal timeout=30
+wait 15
+key enter 150; wait 2; key enter 150; wait 8
+key space; wait 2; key up 1000
+fps; wait 4; fps; shot dos-fifa94

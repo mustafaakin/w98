@@ -1,0 +1,27 @@
+# Quest for Camelot: Dragon Games - recipe for tools/install/install
+dir Camelot
+exe DGAMES.EXE
+need SUPPORT/W32/DGAMES.EXE
+copy SUPPORT/W32
+copy SUPPORT/CMN
+copy? PREFS | Prefs
+hex Prefs/DragonPrefPath.txt | 443a5c43414d454c4f545c
+unpack qt2 | SUPPORT/WINSYS/QT32.EXE
+copy @qt2 | C:/WINDOWS/SYSTEM
+write C:/WINDOWS/QTW.INI
+[Video]
+Optimize=Driver
+
+[Sound 32]
+DisableAutoRateAdjust=1
+end
+write C:/WINDOWS/KA.INI
+[DGAMES]
+ProductHDRoot=D:\CAMELOT
+ProductCDRoot=E:
+GoldVer=1.0
+Memory=Full
+CDDrv=E:
+CDVol=DGames
+IcoDest=Knowledge Adventure
+end

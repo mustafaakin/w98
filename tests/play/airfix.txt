@@ -1,0 +1,14 @@
+# Skip the intro, enlist a pilot and start the first campaign mission.
+# The game squares each mouse delta, so clicks home the cursor and then move in small steps.
+waitfor file companies.avi timeout=60
+wait 2
+repeat key esc 200 until file user.ini every=2.5 timeout=60
+wait 4
+type pilot; wait 1
+move 600 470; wait 0.05; move 0 0; wait 0.05; move 40 40; move 69 76; move 72 81; move 72 84; wait 0.3; mdown 0; wait 0.15; mup 0; waitfor file pilot.roster timeout=30; wait 3
+move 600 470; wait 0.05; move 0 0; wait 0.05; move 40 40; move 80 80; move 80 85; move 80 87; move 80 88; wait 0.3; mdown 0; wait 0.15; mup 0; wait 4
+move 600 470; wait 0.05; move 0 0; wait 0.05; move 40 40; move 65 78; move 70 85; move 70 87; move 70 88; move 70 89; move 70 90; wait 0.3; mdown 0; wait 0.15; mup 0; wait 3
+move 600 470; wait 0.05; move 0 0; wait 0.05; move 40 40; move 80 80; move 120 115; move 154 122; move 158 124; move 160 125; move 162 126; wait 0.3; mdown 0; wait 0.15; mup 0; wait 6
+move 600 470; wait 0.05; move 0 0; wait 0.05; move 40 40; move 80 80; move 120 115; move 130 120; wait 0.3; mdown 0; wait 0.15; mup 0; waitfor file alliedmission1 timeout=40; wait 6; waitfor visible timeout=60; waitfor frames 60 timeout=60; wait 8
+down d; wait 1; down down; wait 0.6; up down; down space
+fps; wait 4; fps; shot airfix

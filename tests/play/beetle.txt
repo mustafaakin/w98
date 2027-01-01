@@ -1,0 +1,16 @@
+# Skip the intro and start a quick speed race with the menu hotkeys.
+waitfor file .mpg timeout=60
+wait 2
+repeat esc until file wave.dat every=4 timeout=60
+waitfor frames 60 timeout=60 soft
+wait 4
+repeat key g 200,key q 200 until color 150 130 300 150 4d455b 30 every=5 timeout=60
+wait 2
+repeat key enter 200 until file records.dat every=4 timeout=30
+wait 2.5; key enter 200; wait 2
+repeat key s 200 until output artwork\cars every=4 timeout=40
+wait 2.5; key enter 200
+waitfor file music/speed timeout=90
+wait 6
+key space 200; wait 7
+down up; fps; wait 4; fps; shot beetle; up up

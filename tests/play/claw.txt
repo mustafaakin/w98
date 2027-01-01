@@ -1,0 +1,12 @@
+# Skip the intro, start La Roca and run right.
+waitfor file claw.fec timeout=60
+wait 2.5
+repeat key esc 200 until file fonts/ every=2.5 timeout=60
+wait 2
+key enter; wait 2; key enter; wait 2; key enter
+waitfor black timeout=10 soft
+wait 3
+waitfor visible timeout=40
+wait 2
+down right; wait 0.8; key space 400; wait 0.4; up right; key alt; wait 0.5
+fps; wait 4; fps; shot claw

@@ -1,0 +1,5 @@
+# Startup keys skip the title and pick keyboard + Kitten; start and run around the alley.
+wait 7
+key space 200; wait 2
+key right 1500; key up 600; key left 800; key alt 200; wait 0.5
+fps; wait 4; fps; shot dos-alleycat

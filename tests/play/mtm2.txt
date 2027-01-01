@@ -1,0 +1,10 @@
+# Skip the intro movies, start a race and drive.
+waitfor file mslogo.smk timeout=60
+wait 2
+repeat esc until color 520 250 100 60 f5c10f 45 every=2 timeout=60
+wait 3
+repeat click 573 447 until change 15 every=4 timeout=30; wait 4
+click 573 447; wait 14
+waitfor visible timeout=30
+key v; wait 1
+down up; wait 1; fps; wait 4; fps; shot mtm2; up up

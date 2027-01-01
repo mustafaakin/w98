@@ -1,0 +1,21 @@
+# Skip the intro movies (Director polls the mouse button, so hold it briefly).
+waitfor file kalogo.mov timeout=60
+wait 3
+repeat click 320 240 600 until file bonelogo.mov every=4 timeout=40
+wait 3
+repeat click 320 240 600 until file jig1.mid every=5 timeout=40
+wait 5
+# Sign in as a new player and skip the story intro.
+click 300 145; wait 3; type Bob; wait 1; key enter
+waitfor file flight.mov timeout=40
+wait 2.5
+repeat click 400 400 600 until file camelot.mid every=6 timeout=40
+wait 5
+# Barricade mini-game.
+repeat click 520 370 until file barintro.mov every=5 timeout=40
+wait 4
+click 320 200 600; wait 14
+repeat click 225 350 until file barrlvl2.mid every=10 timeout=40
+wait 2.5
+move 300 300; wait 0.5; click 300 300; wait 1; move 400 300; wait 0.5; click 400 300
+fps; wait 4; fps; shot camelot

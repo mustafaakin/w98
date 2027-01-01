@@ -1,0 +1,11 @@
+# Maui Mallard in Cold Shadow - recipe for tools/install/install
+dir CSHADOW/COLDSHDW
+exe coldshdw.exe
+need CSINST/CSINST.Z
+unpack is3 | CSINST/CSINST.Z
+copy @is3
+copy? CSINST/README.CSH | README.WRI
+write C:/WINDOWS/WIN.INI
+[COLDSHDW]
+Path={dir}\COLDSHDW.EXE
+end

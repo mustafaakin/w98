@@ -1,0 +1,12 @@
+# Skip the intro, start a quick match and assign the keyboard to the home team.
+waitfor output movie_:_EIDOS timeout=60; wait 2
+repeat enter until output FEFmv_CloseFMV every=2.5 timeout=60
+waitfor output MENU_SFX_PANELON timeout=90; wait 3
+forget
+repeat enter until output MENU_SFX_PANELON every=4 timeout=30
+wait 2.5; key left; wait 1; key enter
+waitfor output movie_:_FRIEN timeout=40; wait 2
+repeat enter until output Game_Loop_Number every=2.5 timeout=60
+wait 15
+key s 200; wait 2.5; key s 200; wait 2; key s 200; wait 1.5; key s 200; wait 1
+down right; fps; wait 4; fps; shot uefa; up right

@@ -1,0 +1,9 @@
+# Esc skips the logos and intro until the menu loads its high scores.
+waitfor file chickeninvaders.dat timeout=60
+wait 2.5
+repeat key esc 250 until file chickeninvaders.hst every=2 timeout=40
+wait 2.5
+key space 200; wait 4
+down left; key space; key space; key space; key space; up left
+down right; key space; key space; key space; key space; up right
+fps; wait 4; fps; shot chicken

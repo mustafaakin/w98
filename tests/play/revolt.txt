@@ -1,0 +1,13 @@
+# Skip the intro, start a single race with the default car and track, and drive.
+waitfor file gfx/intro1.bmp timeout=60
+wait 4
+repeat key enter 250 until file gfx/loadfront every=6 timeout=60
+waitfor file gfx/nhood1.bmp timeout=60
+wait 5
+repeat key enter 250 until file cars/rc/car.bmp every=3 timeout=60
+waitfor file nhood1.inf timeout=30
+wait 2
+repeat key enter 250 until file gfx/loadlevel every=4 timeout=40
+waitfor file models/basketball.m timeout=90
+fps; wait 4; fps
+down up; wait 1.8; shot revolt; up up

@@ -1,0 +1,16 @@
+# timeout=120
+# Skip the intro, pick Quick Race, click Race and drive off.
+wait 3; forget
+repeat key esc 150 until file nascar50 every=2 timeout=30
+waitfor file font.dat timeout=30
+wait 4
+repeat key enter 150 until file .lst every=2 timeout=30
+wait 3
+# The game reads relative mouse motion: park the pointer in the corner, then move to Race.
+rmove -2000 -2000; wait 0.3; rmove 540 468; wait 0.5
+repeat click 540 468 150 until file /race.lp every=3 timeout=30
+wait 12
+key enter 150; wait 4
+down kp8; wait 3
+fps; wait 4; fps; shot dos-nascar2
+up kp8

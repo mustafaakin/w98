@@ -1,0 +1,21 @@
+# Each step waits for the game to open a file, so slower startup is fine.
+# `waitfile name secs [key]` taps key until that file is opened.
+# Skip the intro movies.
+waitfile bonelogo.mov 60
+wait 2
+waitfile introb.dxr 30 esc
+wait 2
+waitfile speed.txt 60 esc
+wait 3
+# Belchinator Too. Wait on the .dxr: slow machines pick a differently named movie.
+move 285 190; wait 1
+repeat click 285 190 until file beintro.dxr every=4 timeout=40
+wait 2
+waitfile belopts.txt 40 esc
+wait 3
+waitfile belch1.mov 40 enter
+wait 3
+waitfile level1m1.map 60 space
+wait 4
+key right 1500; key ctrl 300; key up 1200; key ctrl 300; key right 1500; key ctrl 300; wait 1
+fps; wait 4; fps; shot animaniacs

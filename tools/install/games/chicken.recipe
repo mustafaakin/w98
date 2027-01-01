@@ -1,0 +1,6 @@
+# Chicken Invaders - recipe for tools/install/install
+# Pass the v1.30 installer .exe itself as the image.
+dir Chicken
+exe ChickenInvaders.exe
+unpack inno3 |  | - | ChickenInvaders.exe | ChickenInvaders.dat | license.txt | pad_file.xml | pad_file.htm | ChickenInvaders.hst | readme.htm
+copy @inno3

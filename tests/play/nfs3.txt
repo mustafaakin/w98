@@ -1,0 +1,10 @@
+# One player, single race, then drive.
+waitfor file logos.qfs timeout=60
+waitfor visible timeout=30
+wait 7
+key enter; wait 3; key enter; wait 4
+key up; wait 0.5; key left; wait 0.5; key left; wait 0.5; key enter
+waitfor file records.dat timeout=40
+waitfor file menus/ps timeout=120
+wait 15
+down up; fps; wait 4; fps; shot nfs3; up up

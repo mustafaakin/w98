@@ -1,0 +1,6 @@
+# Skip the intro, run right and drop through the loose floor into the room below.
+wait 5
+repeat key enter 200 until file levels.dat every=2 timeout=30
+wait 5
+key right 6000; wait 1; key left 300; wait 2; key left 700; wait 1
+fps; wait 4; fps; shot dos-pop

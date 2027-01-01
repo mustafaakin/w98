@@ -1,0 +1,36 @@
+# Need for Speed II SE - recipe for tools/install/install
+dir NFS2SE
+exe nfs2sea.exe
+need NFS2SEA.EXE
+need INSTALL.NFS
+copy NFS2SEA.EXE
+copy NFS2SEN.EXE
+copy EACSND.DLL
+copy SHELL.DLL
+copy DSETUP.DLL
+copy *.ICO
+copy FEDATA/PC/ART | FEDATA/PC/ART
+copy FEDATA/PC/CONFIG | FEDATA/PC/CONFIG
+copy FEDATA/PC/SAVE | FEDATA/PC/SAVE
+copy FEDATA/PC/STATS | FEDATA/PC/STATS
+copy FEDATA/PC/TEXT | FEDATA/PC/TEXT
+copy GAMEDATA/AUDIO/SFX | GAMEDATA/AUDIO/SFX
+copy GAMEDATA/CARMODEL | GAMEDATA/CARMODEL
+copy GAMEDATA/DASHHUD | GAMEDATA/DASHHUD
+copy GAMEDATA/PAUSE | GAMEDATA/PAUSE
+copy GAMEDATA/PREFS | GAMEDATA/PREFS
+copy GAMEDATA/RENDER | GAMEDATA/RENDER
+copy GAMEDATA/SIM | GAMEDATA/SIM
+copy GAMEDATA/TRACKS/DATA | GAMEDATA/TRACKS/DATA
+copy GAMEDATA/TRACKS/SPEEDS | GAMEDATA/TRACKS/SPEEDS
+copy GAMEDATA/TMPTRK/MAIN.TRK | GAMEDATA/TMPTRK/
+mkdir GAMEDATA/Force
+mkdir GAMEDATA/SIM/AiCarDt
+copy? README.TXT
+# install.win: the disc's path table with level-3 entries pointed back at the CD.
+copy INSTALL.NFS | install.win
+sub install.win | ^(3..)\.\\ | \1E:\\
+reg HKLM\Software\Electronic Arts\Need For Speed II SE | DisplayName | Need For Speed II SE
+reg HKLM\Software\Electronic Arts\Need For Speed II SE\1.0 | DisplayName | Need For Speed II SE
+reg HKLM\Software\Electronic Arts\Need For Speed II SE\1.0 | Language | dword:1
+reg HKLM\Software\Electronic Arts\Need For Speed II SE\1.0 | Components | dword:1

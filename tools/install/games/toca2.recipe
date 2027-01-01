@@ -1,0 +1,48 @@
+# TOCA 2 Touring Cars - recipe for tools/install/install
+dir Toca2
+exe Game/TC2.exe
+need Game/TC2.exe
+copy Game | Game
+copy Launcher/E | Game
+copy Data | Data | !data/language/** | !data/sound/speech/*/** | !data/fe/objects/extratexs/**
+copy Data/Language/English.txt | Data/Language/
+copy Data/Sound/Speech/English | Data/Sound/Speech/English | !**/pitradio/**
+copy Data/Sound/Speech/English/Pitradio | Game/Sound/Speech/English/Pitradio
+copy Data/Fe/Objects/Extratexs | Game/Fe/Objects/Extratexs
+copy Sounds | Game/Sound
+copy Sound/Mus.wav | Game/Sound/Music/
+copy? Skins | Game/Skins
+copy? replays | Game/replays
+mkdir Game/Setups/USA
+mkdir Game/Setups/OPLong
+mkdir Game/Setups/Bavaria
+mkdir Game/Setups/Don
+mkdir Game/Setups/Snett
+mkdir Game/Setups/Croft
+mkdir Game/Setups/Thrux
+mkdir Game/Setups/Brands
+mkdir Game/Setups/Silver
+mkdir Game/Setups/OPIsland
+mkdir Game/Setups/DonGP
+mkdir Game/Setups/Oulton
+mkdir Game/Setups/Alps
+mkdir Game/Setups/Loch
+mkdir Game/Setups/Knock
+mkdir Game/Setups/TT1
+mkdir Game/Setups/TT2
+mkdir Game/Setups/TT3
+mkdir Game/Setups/TT4
+mkdir Game/Setups/TT5
+mkdir Game/Setups/TT6
+mkdir Game/Setups/TT7
+mkdir Game/Setups/TT8
+copy Dlls/Ir50_32.dll | C:/WINDOWS/SYSTEM/
+reg HKLM\Software\Codemasters\Toca2 | CardHintIndex | dword:0
+reg HKLM\Software\Codemasters\Toca2 | Language | dword:0
+reg HKLM\Software\Codemasters\Toca2 | Install | dword:2
+reg HKLM\Software\Codemasters\Toca2 | CD_Drive | {dir}\Data
+reg HKLM\Software\Codemasters\Toca2 | GameDirectory | {dir}\Game
+reg HKLM\Software\Codemasters\Toca2 | CD_Letter | E:
+reg HKLM\Software\Codemasters\Toca2 | Uninstall | {dir}
+reg HKLM\Software\Codemasters\Toca2 | Windir | C:\WINDOWS\
+reg HKLM\Software\Codemasters\Toca2 | Speechdir | {dir}\Data

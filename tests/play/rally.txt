@@ -1,0 +1,19 @@
+# Skip the intro movies, start a single rally stage with the defaults and after the countdown shift into first and drive off.
+waitfor file fmv/ timeout=60
+wait 2
+repeat key esc 150 until file screens/loading.pcx every=3 timeout=60
+waitfor file screens/mainscr.png timeout=90
+wait 3
+repeat key enter 150 until file screens/sral.png every=3 timeout=30
+wait 2.5
+repeat key enter 150 until file screens/arcade1.png every=3 timeout=30
+wait 2.5
+repeat key enter 150 until file screens/cspecs.png every=3 timeout=30
+wait 2.5
+repeat key enter 150 until file screens/ukmap.png every=3 timeout=30
+wait 3
+repeat key enter 150 until file snd/engine/ every=4 timeout=40
+waitfor file var/tmprpl timeout=90
+wait 11
+key backslash 200; wait 0.3
+down up; fps; wait 4; fps; shot rally; up up

@@ -1,0 +1,11 @@
+# Road Rash - recipe for tools/install/install
+# The game itself runs from E:\ROADRASH\ROADRASH.EXE.
+dir RoadRash
+exe Rashme.exe
+need ROADRASH/ROADRASH.EXE
+copy ROADRASH/RASHME.EXE
+copy ROADRASH/AUDIO/EFFECTS | AUDIO/EFFECTS
+copy ROADRASH/DATA | DATA
+copy ROADRASH/IMAGES | IMAGES
+reg HKLM\Software\Electronic Arts\RoadRash 95 | Path | {dir}
+reg HKLM\Software\Electronic Arts\RoadRash 95 | CheckDialup | hex:01

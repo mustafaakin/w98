@@ -1,0 +1,5 @@
+# Boot to the manual code prompt. The test stops there.
+waitfor file lotus.cfg timeout=30
+waitfor visible timeout=30
+wait 2
+fps; wait 4; fps; shot dos-lotus3

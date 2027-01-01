@@ -1,0 +1,10 @@
+# Skip the intro, start playing and fire.
+waitfor file digwd.aog timeout=30
+wait 1.5; key enter 150; wait 2
+repeat key esc 150 until file kick.sbi every=2 timeout=20
+wait 1.5
+repeat key enter 150 until file critter1.aog every=2 timeout=20
+wait 3
+down space; key left 400; key right 800; key left 400; wait 1
+fps; wait 4; fps; shot dos-spacebats
+up space

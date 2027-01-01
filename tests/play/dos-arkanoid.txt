@@ -1,0 +1,5 @@
+# Startup keys pick EGA and keyboard. Start a game and launch the ball.
+wait 5
+key space 200; wait 5
+key space 200; wait 1; key space 200; wait 1; key space 200
+fps; wait 4; fps; shot dos-arkanoid

@@ -1,0 +1,32 @@
+# Mobil 1 Rally Championship - recipe for tools/install/install
+dir rc
+exe RAL.EXE
+need RAL.EXE
+copy RAL.EXE
+copy FILES/A | FILES/A
+copy FILES/B | FILES/B
+copy FILES/D | FILES/D
+copy FILES/ENGLISH | FILES/ENGLISH | !files/english/readme/**
+copy FILES/FMV | FILES/FMV
+copy FILES/G | FILES/G
+copy FILES/LEVELS | FILES/LEVELS
+copy FILES/M | FILES/M
+copy FILES/MAPS | FILES/MAPS
+copy FILES/MUSIC | FILES/MUSIC
+copy FILES/S | FILES/S
+copy? FILES/ENGLISH/README
+mkdir var
+mkdir savedata/snapshot
+mkdir savedata/carsetup
+mkdir savedata/replay
+mkdir savedata/savegame
+reg HKLM\Software\Magnetic Fields\RC99 | status | hex:01
+reg HKLM\Software\Magnetic Fields\RC99 | source | d:\rc\
+write var/ral.zog
+; Rally Championship
+; INSTALLATION CONFIGURATION
+
+cdrom=e:\
+language=english\
+installation=3
+end

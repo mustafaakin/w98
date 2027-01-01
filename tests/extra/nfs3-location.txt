@@ -1,0 +1,8 @@
+# build/w98 nfs3 --headless --saves /tmp/s --shots /tmp --timeout 60 --script @tests/extra/nfs3-location.txt
+# Opening the track screen goes through the NUL device.
+waitfor file logos.qfs timeout=60
+waitfor visible timeout=30
+wait 7; key enter; wait 3; key enter; wait 4
+click 60 228
+waitfor file trkgo.viv timeout=15
+quit

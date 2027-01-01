@@ -1,0 +1,8 @@
+# timeout=120
+# Start the diving game and steer.
+waitfor output Launching timeout=40
+wait 12
+key f1 150; wait 3
+key space 100; wait 2; key space 100; wait 2; key space 100; wait 2
+key 4 150; wait 1.5; key 8 150; wait 1.5; key 6 150
+fps; wait 4; fps; shot dos-hugo3

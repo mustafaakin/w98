@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15   # Apple Silicon
+    timeout-minutes: 45
+    env:
+      W98_MUTE: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        run: make -j"$(sysctl -n hw.ncpu)"
+
+      - name: Bundle
+        run: make app
+
+      - name: Tests
+        run: make test TESTS="cpu cpu16 dcpu dvga dsnd audio gdi pack"
+
+      - name: Install optional test tools
+        run: brew install lld ffmpeg
+        continue-on-error: true
+
+      # Hosted runners have a virtual GPU, so rendering results are advisory.
+      - name: Rendering and integration tests
+        continue-on-error: true
+        run: |
+          rc=0
+          for t in gfx d3d media ui; do BIN="$PWD/build/w98" "tests/$t/run.sh" || rc=1; done
+          exit $rc

@@ -1,0 +1,11 @@
+# Skip the intro movies and start the first campaign mission.
+waitfor file logo.smk timeout=60
+wait 2
+repeat click 320 240 until file /title.555 every=1.5 timeout=40
+wait 2
+click 320 110; wait 2; type player; key enter
+waitfor file picture2.555 timeout=40
+wait 1.5
+repeat click 528 438 until file panelwindows.555 every=3 timeout=30
+wait 3
+fps; wait 4; fps; shot caesar3

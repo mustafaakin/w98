@@ -1,0 +1,11 @@
+# The intro logos cannot be skipped; the menu accepts input once the third movie has played out.
+waitfor file data/3.etv timeout=90
+wait 12
+repeat key enter 200 until file data/18.etv every=2.5 timeout=60
+wait 2.5
+key esc 200
+waitfor file eng1.dll timeout=60
+waitfor visible timeout=30
+wait 1.5
+down right; wait 2; key z 250; wait 0.8; key x 200; wait 0.8; up right
+down right; fps; wait 4; fps; shot hercules

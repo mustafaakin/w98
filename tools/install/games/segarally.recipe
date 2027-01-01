@@ -1,0 +1,34 @@
+# Sega Rally Championship - recipe for tools/install/install
+dir SRALLY
+exe RALLY.EXE
+need SRALLY/RALLY.EXE
+copy SRALLY
+copy ENGLISH
+copy? ICON1.ICO
+write C:/WINDOWS/RALLY.INI
+[Install]
+Select=SourceCopy, LangExeclusive
+CheckExt=
+MinimumCopyFile=
+
+[UnInstall]
+UnInstExe=SRUNINST.EXE
+LoadMsgModule=MsgV3US.DLL
+LoadDlgModule=SRallyUS.DLL
+ExecFileName=RALLY.EXE
+ProductName=SEGA RALLY CHAMPIONSHIP
+ProductVersion=1.0
+ApplicationName=SEGA RALLY
+
+[Directory]
+ExePath={dir}\
+InstallPath={dir}\
+SourcePath=E:\SRALLY\
+
+[Option]
+CmdLineOption=
+
+[Screemode]
+Full=1
+Size=640X480X16
+end

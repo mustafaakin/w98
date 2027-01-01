@@ -1,0 +1,27 @@
+# Monster Truck Madness 2 - recipe for tools/install/install
+dir MTM2
+exe Monster.EXE
+need MONSTER.EX_
+copy *.POD
+copy *.AVI
+copy *.HLP
+copy *.TXT |  | !eula.txt
+copy MONSTER.CNT
+copy POD.INI
+copy SETUPENU.DLL
+copy SMACKW32.DLL
+copy TRI*.DLL
+copy SYSTEM | SYSTEM
+copy VIDEOS | VIDEOS
+copy MONSTER.EX_ | Monster.EXE
+ini SYSTEM/MONSTER.INI | Graphics | gamePIXX | 640
+ini SYSTEM/MONSTER.INI | Graphics | gamePIXY | 480
+ini SYSTEM/MONSTER.INI | Graphics | preferredDisplay | 2
+ini SYSTEM/MONSTER.INI | CD-ROM | helpFileName | {dir}\MONSTER.HLP
+copy? GILI____.TTF | C:/WINDOWS/FONTS/
+copy? SETUP/INDEO43/IR32_32.DLL | C:/WINDOWS/SYSTEM/
+reg HKLM\Software\Microsoft\Microsoft Games\Monster Truck Madness\2.0 | Version | 2.0
+reg HKLM\Software\Microsoft\Microsoft Games\Monster Truck Madness\2.0 | Launched | 1
+reg HKLM\Software\Microsoft\Microsoft Games\Monster Truck Madness\2.0 | InstalledPath | {dir}
+reg HKLM\Software\Microsoft\Microsoft Games\Monster Truck Madness\2.0 | VersionType | RetailVersion
+reg HKLM\Software\Microsoft\Microsoft Games\Monster Truck Madness\2.0 | InstalledGroup | 14

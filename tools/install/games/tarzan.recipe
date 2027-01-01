@@ -1,0 +1,6 @@
+# Disney's Tarzan - recipe for tools/install/install
+dir Tarzan
+exe tarzan.exe
+need Kanga/Data/tarzan.exe
+copy Kanga/Data
+copy? tarzan.hlp

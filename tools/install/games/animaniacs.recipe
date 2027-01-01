@@ -1,0 +1,20 @@
+# Animaniacs Game Pack - recipe for tools/install/install
+dir Animaniacs
+exe wacky.exe
+need WACKPACK.Z
+unpack is3 | WACKPACK.Z
+copy @is3
+mkdir Prefs
+mkdir HTML
+hex Prefs/PrefPath.txt | 443a5c414e494d414e494143535c50726566735c
+unpack qt2 | QTWFILES/QT32.EXE
+copy @qt2 | C:/WINDOWS/SYSTEM
+write C:/WINDOWS/QTW.INI
+[Video]
+Optimize=Driver
+
+[Sound 32]
+DisableAutoRateAdjust=1
+end
+reg HKLM\Software\FBI\Wacky | Path | {dir}
+reg HKLM\Software\FBI\Wacky | IniPath | {dir}

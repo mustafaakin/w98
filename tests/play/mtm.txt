@@ -1,0 +1,12 @@
+# Skip the intro movies, start a circuit race and drive.
+waitfor file mslogo.smk timeout=60
+wait 2
+repeat esc until color 100 60 60 40 cc173f 45 every=2 timeout=60
+wait 2
+repeat click 505 447 until file driver.mtr every=4 timeout=30
+wait 2.5
+click 384 194; wait 3
+click 553 353; wait 12
+waitfor visible timeout=30
+key v; wait 1
+down up; wait 1; fps; wait 4; fps; shot mtm; up up

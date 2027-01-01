@@ -1,0 +1,21 @@
+# Monster Truck Madness - recipe for tools/install/install
+dir MTM
+exe MONSTER.EXE
+need MONSTER.EX_
+copy *.AVI |  | !mtmdemo.avi
+copy *.SMK
+copy *.HLP
+copy MONSTER.CNT
+copy README.TXT
+copy SMACKW32.DLL
+copy MONSTER.EX_ | MONSTER.EXE
+copy SYSTEM | System | !system/comic.ttf | !system/joy.cpl
+mkdir tourney
+ini System/MONSTER.INI | CD-ROM | CDROMPath | {dir}
+ini System/MONSTER.INI | CD-ROM | helpFileName | {dir}\monster.hlp
+copy? SETUP/INDEO/IR41_32.DLL | C:/WINDOWS/SYSTEM/
+reg HKLM\Software\Microsoft\Monster Truck Madness\1.0 | Path | {dir}\Monster.exe
+reg HKLM\Software\Microsoft\Monster Truck Madness\1.0 | InstalledTo | {dir}
+reg HKLM\Software\Microsoft\Monster Truck Madness\1.0 | Version | 1.0
+reg HKLM\Software\Microsoft\Monster Truck Madness\1.0 | Name | Player
+reg HKLM\Software\Microsoft\Monster Truck Madness\1.0 | Organization |

@@ -1,0 +1,17 @@
+# Wait out the logos. Arcade mode with the defaults, then drive (X is gas).
+waitfor output race_init timeout=90
+wait 3
+repeat enter until file title/bg.bmp every=5 timeout=40
+wait 3
+repeat enter until file mode/bg.bmp every=5 timeout=40
+wait 3
+repeat enter until file arcade/bg.bmp every=5 timeout=40
+wait 3
+key enter; waitfor file arcade/at_disable timeout=30
+wait 4
+repeat enter until file car_settings.bmp every=5 timeout=50
+wait 4
+repeat enter until file racestart/ every=5 timeout=40
+waitfor file race/arcade/position.bmp timeout=60
+wait 9
+down x; fps; wait 4; fps; shot daytona

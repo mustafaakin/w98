@@ -1,0 +1,8 @@
+# The startup code prompt is answered automatically. Create a player and start the first level.
+waitfor file player.lst timeout=30
+waitfor file adlib.snd timeout=20
+wait 5
+click 70 10; wait 1; type bob; wait 0.5; key enter 150; wait 1.5
+click 104 152; wait 4
+key down 1200; key right 800; wait 0.5
+fps; wait 4; fps; shot dos-supaplex

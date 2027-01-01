@@ -1,0 +1,16 @@
+# Airfix Dogfighter - recipe for tools/install/install
+dir Airfix
+exe Dogfighter.exe
+need data1.hdr
+unpack is | data1.cab | Airfix Dogfighter | grpWorldWide | langEnglishUS
+copy @is/Airfix_Dogfighter
+copy @is/grpWorldWide
+copy @is/langEnglishUS
+mkdir User/Rosters
+mkdir User/Save/Stickers
+mkdir User/Save/Levels
+mkdir User/Save/Photos
+unpack cab | directx.cab | msvcrt.dll
+copy @cab/msvcrt.dll | C:/WINDOWS/SYSTEM/
+runtime ir50_32.dll | the intro videos (optional)
+reg HKLM\Software\Paradox Entertainment\Airfix Dogfighter\Path |  | {dir}

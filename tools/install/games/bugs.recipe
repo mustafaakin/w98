@@ -1,0 +1,13 @@
+# Bugs Bunny: Lost in Time - recipe for tools/install/install
+dir BugsBunny
+exe bin/bugs.exe
+need Datas/bin/bugs.exe
+copy Datas/BugsBunny.exe
+copy Datas/bin | bin
+copy Datas/data | data
+copy Datas/track | track
+copy? Help/Readme.exe | help/
+unpack is | Datas/data1.cab | Ini English
+copy @is/Ini_English/bugs.ini | bin/bugs.ini
+reg HKCU\Software\Infogrames\Bugs Bunny Lost In Time | installation path | {dir}
+reg HKCU\Software\Infogrames\Bugs Bunny Lost In Time | version | 1.0

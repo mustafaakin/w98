@@ -1,0 +1,5 @@
+# Start, no save, one player. Walk to the first block and hit it.
+wait 3
+key enter 60; wait 1; key enter 60; wait 1; key enter 60; wait 8
+key right 2000; wait 0.6; key alt 600; wait 1; key right 250; wait 0.5; key alt 600; wait 1
+fps; wait 4; fps; shot dos-mario

@@ -1,0 +1,23 @@
+# Hercules: quit a level to the menu, start again.
+# Needs real DLL unloading (unload= in games/hercules.ini). Passes when no line says FATAL or 'timed out'.
+# Run: build/w98 hercules --headless --saves /tmp/hq --shots /tmp/hq --timeout 150 --script @tests/extra/hercules-quit.txt
+waitfor file data/3.etv timeout=90
+wait 12
+repeat key enter 200 until file data/18.etv every=2.5 timeout=60
+wait 2.5
+key esc 200
+waitfor file eng1.dll timeout=60
+waitfor visible timeout=30
+wait 1.5
+forget
+key esc 200; wait 1; key down 200; wait 0.5; key enter 200; wait 1; key down 200; wait 0.5; key enter 200
+waitfor file title.dll timeout=20
+wait 8
+repeat key enter 200 until file data/18.etv every=2.5 timeout=40
+wait 2.5
+key esc 200
+waitfor file eng1.dll timeout=60
+wait 2
+waitfor frames 60 timeout=20
+shot hercules-quit
+quit

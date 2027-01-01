@@ -1,0 +1,41 @@
+# 18 Wheels of Steel - recipe for tools/install/install
+dir 18Wheels
+exe Hard Truck 18 Wheels of Steel.exe
+need Data1.cab
+unpack cab | Data1.cab
+copy @cab/p3shared.dll
+copy @cab/ogg.dll
+copy @cab/prism3d.exe
+copy @cab/vorbisfile.dll
+copy @cab/vorbis.dll
+copy @cab/prism3d.ini
+copy @cab/data.zipfs
+copy @cab/psm.dll | sys/psm.dll
+copy @cab/pmd.dll | sys/pmd.dll
+copy @cab/ds8.dll | sys/ds8.dll
+copy @cab/loaders.dll | sys/loaders.dll
+copy @cab/input.dll | sys/input.dll
+copy @cab/gl.dll | sys/gl.dll
+copy @cab/sys.ini | sys/sys.ini
+copy @cab/dx8.dll | sys/dx8.dll
+copy @cab/client.dll | sys/client.dll
+copy @cab/index.html | help/index.html
+copy @cab/game.dll | game/sys/game.dll
+copy @cab/config.cfg | game/usr/config.cfg
+copy @cab/lang.txt | game/lang.txt
+copy @cab/launch.cfg | game/launch.cfg
+copy @cab/init.cfg | game/init.cfg
+copy @cab/base.zipfs | game/base.zipfs
+copy @cab/game.ico | game/game.ico
+copy @cab/Hard_Truck_18_Wheels_of_Stee | Hard Truck 18 Wheels of Steel.exe
+copy @cab/sys.ini1 | game/sys/sys.ini
+copy @cab/ht_title.jpg | help/images/ht_title.jpg
+copy @cab/readme.txt | game/usr/music/jukebox/readme.txt
+copy @cab/readme.txt1 | readme.txt
+# w98 has no Direct3D 8, so select the OpenGL renderer.
+sub game/usr/config.cfg | uset r_device "dx8" | uset r_device "gl"
+sub game/usr/config.cfg | uset gl_fullscreen "0" | uset gl_fullscreen "1"
+unpack cab | DirectX81/DirectX.cab | msvcrt.dll
+copy @cab/msvcrt.dll | C:/WINDOWS/SYSTEM/
+reg HKLM\Software\ValueSoft\Hard Truck 18 | SourcePath | E:\
+reg HKLM\Software\ValueSoft\Hard Truck 18 | TargetPath | {dir}\Hard Truck 18 Wheels of Steel.exe

@@ -1,0 +1,7 @@
+# Start a game, skip the intro, drop a bomb and step away.
+waitfor file music.dat timeout=30
+wait 4
+repeat key space 200 until file gfx/06.img every=2 timeout=50
+wait 4
+key right 400; key space 200; key left 500; wait 0.5
+fps; wait 4; fps; shot dos-dyna

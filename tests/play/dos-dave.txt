@@ -1,0 +1,5 @@
+# Start, walk right and jump.
+wait 4
+key enter 200; wait 2
+key right 700; key up 300; wait 0.5; key right 400
+fps; wait 4; fps; shot dos-dave
